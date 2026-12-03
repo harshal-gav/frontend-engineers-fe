@@ -26,7 +26,7 @@ interface UserPreferences {
 }
 
 export default function DashboardPage() {
-  const { user, loading, isSubscribed } = useAuth();
+  const { user, loading, isSubscribed, cancelAtPeriodEnd, subscriptionExpiresAt } = useAuth();
   const router = useRouter();
   
   const [prefs, setPrefs] = useState<UserPreferences | null>(null);
@@ -154,9 +154,45 @@ export default function DashboardPage() {
                 Account Status
               </h2>
               {isSubscribed ? (
-                <div className="bg-amber-50 text-amber-700 px-4 py-3 rounded-xl border border-amber-200">
-                  <p className="font-bold mb-1">⭐ Pro Member</p>
-                  <p className="text-sm text-amber-600">Full access to all jobs & community referrals.</p>
+                <div
+                  className={`px-4 py-3 rounded-xl border ${
+                    cancelAtPeriodEnd
+                      ? "bg-gray-50 text-gray-800 border-gray-200"
+                      : "bg-amber-50 text-amber-700 border-amber-200"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <p className="font-bold">⭐ Pro Member</p>
+                    {cancelAtPeriodEnd && (
+                      <span className="text-[11px] font-semibold bg-gray-200 text-gray-700 px-2 py-0.5 rounded-full">
+                        Cancelled
+                      </span>
+                    )}
+                  </div>
+                  {cancelAtPeriodEnd ? (
+                    <p className="text-sm text-gray-600">
+                      Your subscription will not renew. Pro access remains active
+                      {subscriptionExpiresAt && !Number.isNaN(new Date(subscriptionExpiresAt).getTime())
+                        ? ` until ${new Date(subscriptionExpiresAt).toLocaleDateString("en-US", {
+                            year: "numeric",
+                            month: "short",
+                            day: "numeric",
+                          })}.`
+                        : " until the end of your billing cycle."}
+                    </p>
+                  ) : (
+                    <>
+                      <p className="text-sm text-amber-600 mb-2">
+                        Full access to all jobs &amp; community referrals.
+                      </p>
+                      <Link
+                        href="/legal/refund-policy"
+                        className="text-xs text-amber-700 hover:underline font-medium"
+                      >
+                        Manage subscription
+                      </Link>
+                    </>
+                  )}
                 </div>
               ) : (
                 <div className="bg-gray-50 text-gray-700 px-4 py-3 rounded-xl border border-gray-200">

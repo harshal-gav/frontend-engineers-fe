@@ -1,34 +1,5 @@
 import { NextResponse } from 'next/server';
-
-const PAYPAL_API_URL = process.env.PAYPAL_MODE === 'live' 
-  ? 'https://api-m.paypal.com' 
-  : 'https://api-m.sandbox.paypal.com';
-
-async function generateAccessToken() {
-  const clientId = process.env.NEXT_PUBLIC_PAYPAL_CLIENT_ID;
-  const secret = process.env.PAYPAL_SECRET_KEY;
-  
-  if (!clientId || !secret) {
-    throw new Error('MISSING_API_CREDENTIALS');
-  }
-
-  const auth = Buffer.from(`${clientId}:${secret}`).toString('base64');
-  
-  const response = await fetch(`${PAYPAL_API_URL}/v1/oauth2/token`, {
-    method: 'POST',
-    body: 'grant_type=client_credentials',
-    headers: {
-      Authorization: `Basic ${auth}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-  });
-  
-  const data = await response.json();
-  if (!data.access_token) {
-    throw new Error('Failed to generate Access Token');
-  }
-  return data.access_token;
-}
+import { generatePayPalAccessToken, getPayPalApiUrl } from '@/lib/paypal';
 
 export async function POST(req: Request) {
   try {
@@ -38,9 +9,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Missing required parameters' }, { status: 400 });
     }
     
-    const accessToken = await generateAccessToken();
+    const accessToken = await generatePayPalAccessToken();
+    const payPalApiUrl = getPayPalApiUrl();
     
-    const response = await fetch(`${PAYPAL_API_URL}/v1/billing/subscriptions`, {
+    const response = await fetch(`${payPalApiUrl}/v1/billing/subscriptions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

@@ -1,35 +1,38 @@
 import { NextResponse } from 'next/server';
 import { getAdminAuth, getAdminDb } from '@/lib/firebase-admin';
+import { cancelPayPalSubscription } from '@/lib/paypal';
 import DodoPayments from 'dodopayments';
 
-const PAYPAL_API_URL = process.env.PAYPAL_MODE === 'live' 
-  ? 'https://api-m.paypal.com' 
-  : 'https://api-m.sandbox.paypal.com';
-
-async function generatePayPalAccessToken() {
-  const clientId = process.env.NEXT_PUBLIC_PAYPAL_CLIENT_ID;
-  const secret = process.env.PAYPAL_SECRET_KEY;
-  
-  if (!clientId || !secret) {
-    throw new Error('MISSING_API_CREDENTIALS');
+function computeHasRemainingTime(expiresAt: unknown): boolean {
+  if (!expiresAt) return false;
+  if (typeof expiresAt === 'string' || expiresAt instanceof Date) {
+    const date = new Date(expiresAt);
+    return !Number.isNaN(date.getTime()) && date > new Date();
   }
+  const maybeTimestamp = expiresAt as { toDate?: () => Date };
+  if (typeof maybeTimestamp.toDate === 'function') {
+    return maybeTimestamp.toDate() > new Date();
+  }
+  return false;
+}
 
-  const auth = Buffer.from(`${clientId}:${secret}`).toString('base64');
-  
-  const response = await fetch(`${PAYPAL_API_URL}/v1/oauth2/token`, {
-    method: 'POST',
-    body: 'grant_type=client_credentials',
-    headers: {
-      Authorization: `Basic ${auth}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
+async function syncCancelledUserDoc(
+  adminDb: ReturnType<typeof getAdminDb>,
+  uid: string,
+  userData: FirebaseFirestore.DocumentData | undefined,
+  revokeImmediately = false
+) {
+  const hasRemainingTime = !revokeImmediately && computeHasRemainingTime(userData?.subscriptionExpiresAt);
+  await adminDb.collection('users').doc(uid).set(
+    {
+      cancel_at_period_end: true,
+      isSubscribed: false,
+      isPremium: hasRemainingTime,
+      ...(revokeImmediately && { isEmployer: false }),
+      updatedAt: new Date(),
     },
-  });
-  
-  const data = await response.json();
-  if (!data.access_token) {
-    throw new Error('Failed to generate Access Token');
-  }
-  return data.access_token;
+    { merge: true }
+  );
 }
 
 export async function POST(req: Request) {
@@ -38,11 +41,11 @@ export async function POST(req: Request) {
     if (!authHeader?.startsWith('Bearer ')) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-    
+
     const token = authHeader.split('Bearer ')[1];
     const adminAuth = getAdminAuth();
     const adminDb = getAdminDb();
-    
+
     const decodedToken = await adminAuth.verifyIdToken(token);
     const uid = decodedToken.uid;
 
@@ -52,38 +55,41 @@ export async function POST(req: Request) {
     }
 
     const userData = userDoc.data();
-    const paymentGateway = userData?.paymentGateway || 'paypal';
-    
+    const paymentGateway =
+      userData?.paymentGateway ||
+      (userData?.dodoSubscriptionId && !userData?.paypalSubscriptionId ? 'dodo' : 'paypal');
+
     if (paymentGateway === 'paypal') {
-      const subscriptionId = userData?.paypalSubscriptionId;
+      const subscriptionId =
+        typeof userData?.paypalSubscriptionId === 'string'
+          ? userData.paypalSubscriptionId.trim()
+          : '';
+
       if (!subscriptionId) {
         return NextResponse.json({ error: 'No active PayPal subscription found' }, { status: 400 });
       }
 
-      const accessToken = await generatePayPalAccessToken();
-      const response = await fetch(`${PAYPAL_API_URL}/v1/billing/subscriptions/${subscriptionId}/cancel`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          reason: 'User requested cancellation via profile settings'
-        })
-      });
-      
-      if (response.ok || response.status === 204) {
-        await adminDb.collection('users').doc(uid).update({
+      const result = await cancelPayPalSubscription(subscriptionId);
+      if (result.ok) {
+        await syncCancelledUserDoc(adminDb, uid, userData, result.revokeImmediately);
+        return NextResponse.json({
+          success: true,
+          alreadyCancelled: result.alreadyCancelled,
           cancel_at_period_end: true,
-          updatedAt: new Date()
+          subscriptionExpiresAt: userData?.subscriptionExpiresAt || null,
         });
-        return NextResponse.json({ success: true });
-      } else {
-        const data = await response.json();
-        return NextResponse.json({ error: 'Failed to cancel subscription with PayPal', details: data }, { status: 500 });
       }
+
+      return NextResponse.json(
+        { error: 'Failed to cancel subscription with PayPal', details: result.details },
+        { status: 502 }
+      );
     } else if (paymentGateway === 'dodo') {
-      const subscriptionId = userData?.dodoSubscriptionId;
+      const subscriptionId =
+        typeof userData?.dodoSubscriptionId === 'string'
+          ? userData.dodoSubscriptionId.trim()
+          : '';
+
       if (!subscriptionId) {
         return NextResponse.json({ error: 'No active Dodo subscription found' }, { status: 400 });
       }
@@ -93,25 +99,50 @@ export async function POST(req: Request) {
         environment: 'live_mode',
       });
 
-      // Call Dodo Payments API to cancel the subscription at the end of the billing period
+      let revokeImmediately = false;
+      let alreadyCancelled = false;
+
       try {
         await dodoClient.subscriptions.update(subscriptionId, {
-          cancel_at_next_billing_date: true
+          cancel_at_next_billing_date: true,
         });
       } catch (err) {
-        console.error("Failed to cancel Dodo subscription upstream:", err);
-        return NextResponse.json({ error: 'Failed to cancel subscription with Dodo Payments' }, { status: 500 });
+        console.error('Failed to cancel Dodo subscription upstream:', err);
+        try {
+          const existing = await dodoClient.subscriptions.retrieve(subscriptionId);
+          if (
+            existing.status === 'cancelled' ||
+            existing.status === 'expired' ||
+            existing.cancel_at_next_billing_date
+          ) {
+            alreadyCancelled = true;
+            revokeImmediately = existing.status === 'expired';
+          } else {
+            return NextResponse.json(
+              { error: 'Failed to cancel subscription with Dodo Payments' },
+              { status: 502 }
+            );
+          }
+        } catch (retrieveErr) {
+          console.error('Failed to inspect Dodo subscription after cancel error:', retrieveErr);
+          return NextResponse.json(
+            { error: 'Failed to cancel subscription with Dodo Payments' },
+            { status: 502 }
+          );
+        }
       }
 
-      await adminDb.collection('users').doc(uid).update({
+      await syncCancelledUserDoc(adminDb, uid, userData, revokeImmediately);
+      return NextResponse.json({
+        success: true,
+        alreadyCancelled,
         cancel_at_period_end: true,
-        updatedAt: new Date()
+        subscriptionExpiresAt: userData?.subscriptionExpiresAt || null,
+        message: 'Subscription cancelled successfully.',
       });
-      return NextResponse.json({ success: true, message: "Subscription cancelled successfully." });
     }
-    
-    return NextResponse.json({ error: 'Unknown payment gateway' }, { status: 400 });
 
+    return NextResponse.json({ error: 'Unknown payment gateway' }, { status: 400 });
   } catch (error) {
     console.error('Error in cancel-subscription:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
