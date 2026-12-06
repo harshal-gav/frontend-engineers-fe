@@ -2,8 +2,8 @@ name: Post to LinkedIn (Remote Frontend Jobs, Referrals & Employer Hiring)
 
 on:
   schedule:
-    # Run 6 times a day (every 4 hours at 00:00, 04:00, 08:00, 12:00, 16:00, 20:00 UTC)
-    - cron: '0 */4 * * *'
+    # Run every hour
+    - cron: '0 * * * *'
   workflow_dispatch: {}  # Manual trigger for testing
 
 jobs:
