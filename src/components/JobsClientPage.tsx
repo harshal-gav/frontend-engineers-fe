@@ -18,8 +18,9 @@ import { trackEvent } from "@/lib/analytics";
 
 import type { Job } from "@/lib/jobs";
 
-// Global cache for instant back-navigation
+// Global cache for instant back-navigation without duplicate /api/jobs fetches
 let globalJobsCache: Job[] | null = null;
+let globalJobsCacheKey: string | null = null;
 
 // ─── Skeleton ────────────────────────────────────────────
 
@@ -74,11 +75,16 @@ export default function JobsClientPage() {
   };
 
   // State
+  const cacheKey = authLoading ? null : user ? `${user.uid}:${isSubscribed}` : "anon";
   const [filters, setFilters] = useState<FilterState>(() =>
     createDefaultFilters(searchParams)
   );
-  const [allJobs, setAllJobs] = useState<Job[]>(globalJobsCache || []);
-  const [dataLoaded, setDataLoaded] = useState(!!globalJobsCache);
+  const [allJobs, setAllJobs] = useState<Job[]>(() =>
+    cacheKey && globalJobsCache && globalJobsCacheKey === cacheKey ? globalJobsCache : []
+  );
+  const [dataLoaded, setDataLoaded] = useState(() =>
+    Boolean(cacheKey && globalJobsCache && globalJobsCacheKey === cacheKey)
+  );
   const [page, setPage] = useState(() => {
     const p = searchParams?.get("page");
     return p ? parseInt(p, 10) || 1 : 1;
@@ -96,11 +102,12 @@ export default function JobsClientPage() {
   const [savedJobIds, setSavedJobIds] = useState<string[]>([]);
   const [savedPresets, setSavedPresets] = useState<SavedPreset[]>([]);
 
-  // Load jobs from secure API
+  // Load jobs from secure API (reusing cached list for the same auth state)
   useEffect(() => {
     // Don't fetch until auth state is resolved to avoid duplicate double-fetching
-    if (authLoading) return;
+    if (authLoading || !cacheKey) return;
 
+    let cancelled = false;
     const loadData = async () => {
       try {
         const headers: Record<string, string> = {};
@@ -112,6 +119,7 @@ export default function JobsClientPage() {
           fetch("/api/user/preferences", { headers })
             .then(res => res.json())
             .then(prefs => {
+              if (cancelled) return;
               if (prefs && prefs.saved_jobs) {
                 setSavedJobIds(prefs.saved_jobs);
               }
@@ -121,21 +129,35 @@ export default function JobsClientPage() {
             })
             .catch(console.error);
         }
+
+        if (globalJobsCache && globalJobsCacheKey === cacheKey) {
+          await Promise.resolve();
+          if (!cancelled) {
+            setAllJobs(globalJobsCache);
+            setDataLoaded(true);
+          }
+          return;
+        }
+
         const res = await fetch("/api/jobs", { headers });
-        if (res.ok) {
+        if (res.ok && !cancelled) {
           const data = await res.json();
           const jobsData: Job[] = data || [];
           globalJobsCache = jobsData;
+          globalJobsCacheKey = cacheKey;
           setAllJobs(jobsData);
         }
       } catch (e) {
         console.error("Failed to load jobs", e);
       } finally {
-        setDataLoaded(true);
+        if (!cancelled) setDataLoaded(true);
       }
     };
     loadData();
-  }, [user, authLoading]);
+    return () => {
+      cancelled = true;
+    };
+  }, [user, authLoading, cacheKey]);
 
 
   const handleSaveJob = async (jobId: string, e: React.MouseEvent) => {
@@ -196,6 +218,7 @@ export default function JobsClientPage() {
           j.company?.name,
           j.description,
           j.location,
+          ...(j.aiTags?.stack || []),
         ]
           .filter(Boolean)
           .join(" ")
@@ -475,6 +498,7 @@ export default function JobsClientPage() {
               <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
                 <Link
                   href={isEmployer ? "/employers/post" : "/employers/pricing"}
+                  prefetch={false}
                   className="text-xs sm:text-sm bg-[#2563eb] text-white px-3 sm:px-4 py-1.5 sm:py-2 rounded-full font-bold shadow-md hover:bg-[#1d4ed8] hover:shadow-lg transition-all flex items-center justify-center shrink-0"
                 >
                   For Employers
@@ -482,6 +506,7 @@ export default function JobsClientPage() {
 
                 <Link
                   href="/referrals"
+                  prefetch={false}
                   className="text-xs sm:text-sm bg-emerald-50 text-emerald-700 px-3 sm:px-4 py-1.5 sm:py-2 rounded-full font-bold hover:bg-emerald-100 transition-colors flex items-center justify-center shrink-0 border border-emerald-200"
                 >
                   Referrals
@@ -489,6 +514,7 @@ export default function JobsClientPage() {
 
                 <Link
                   href="/dashboard"
+                  prefetch={false}
                   className="text-xs sm:text-sm bg-gray-100 text-gray-700 px-3 sm:px-4 py-1.5 sm:py-2 rounded-full font-bold hover:bg-gray-200 transition-colors flex items-center justify-center shrink-0"
                 >
                   Dashboard
@@ -497,6 +523,7 @@ export default function JobsClientPage() {
                 {!isSubscribed && (
                   <Link
                     href="/pricing"
+                    prefetch={false}
                     className="text-xs sm:text-sm bg-[#d97706] text-white px-3 sm:px-4 py-1.5 sm:py-2 rounded-full font-bold shadow-md hover:bg-[#b45309] hover:shadow-lg transition-all flex items-center justify-center shrink-0"
                   >
                     ⭐ Pricing
@@ -530,30 +557,35 @@ export default function JobsClientPage() {
               <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
                 <Link
                   href="/employers/pricing"
+                  prefetch={false}
                   className="text-xs sm:text-sm bg-[#2563eb] text-white px-3 sm:px-4 py-1.5 sm:py-2 rounded-full font-bold shadow-md hover:bg-[#1d4ed8] hover:shadow-lg transition-all flex items-center justify-center shrink-0"
                 >
                   For Employers
                 </Link>
                 <Link
                   href="/referrals"
+                  prefetch={false}
                   className="text-xs sm:text-sm bg-emerald-50 text-emerald-700 px-3 sm:px-4 py-1.5 sm:py-2 rounded-full font-bold hover:bg-emerald-100 transition-colors flex items-center justify-center shrink-0 border border-emerald-200"
                 >
                   Referrals
                 </Link>
                 <Link
                   href="/dashboard"
+                  prefetch={false}
                   className="text-xs sm:text-sm bg-gray-100 text-gray-700 px-3 sm:px-4 py-1.5 sm:py-2 rounded-full font-bold hover:bg-gray-200 transition-colors flex items-center justify-center shrink-0"
                 >
                   Dashboard
                 </Link>
                 <Link
                   href="/auth/login"
+                  prefetch={false}
                   className="text-xs sm:text-sm bg-gray-100 text-gray-700 px-3 sm:px-4 py-1.5 sm:py-2 rounded-full font-bold hover:bg-gray-200 transition-colors flex items-center justify-center shrink-0"
                 >
                   Log In
                 </Link>
                 <Link
                   href="/pricing"
+                  prefetch={false}
                   className="text-xs sm:text-sm bg-[#d97706] text-white px-3 sm:px-4 py-1.5 sm:py-2 rounded-full font-bold shadow-md hover:bg-[#b45309] hover:shadow-lg transition-all flex items-center justify-center shrink-0"
                 >
                   ⭐ Pricing
@@ -580,6 +612,7 @@ export default function JobsClientPage() {
         <div className="mb-4">
           <Link
             href="/referrals"
+            prefetch={false}
             className="inline-flex items-center gap-1.5 bg-[#eff6ff] hover:bg-[#dbeafe] text-[#2563eb] border border-[#bfdbfe] px-3.5 py-1 rounded-full text-xs font-bold transition-all shadow-sm group"
           >
             <span>🤝 Community Referrals:</span>
@@ -592,6 +625,7 @@ export default function JobsClientPage() {
           <div className="flex flex-col items-center justify-center gap-2 mb-6 mt-1">
             <Link
               href="/pricing"
+              prefetch={false}
               className="w-full sm:w-auto bg-[#d97706] hover:bg-[#b45309] text-white px-8 py-3.5 rounded-full font-bold shadow-lg shadow-orange-500/20 flex items-center justify-center gap-2 text-sm sm:text-base transition-colors"
             >
               ⭐ Unlock All Jobs & Referrals - $9/mo

@@ -3,15 +3,57 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 
+const STATS_CACHE_KEY = "fe_stats_job_count_v1";
+const STATS_CACHE_TTL_MS = 60 * 60 * 1000;
+
 export default function Footer() {
   const currentYear = new Date().getFullYear();
   const [jobCount, setJobCount] = useState<number | null>(null);
 
   useEffect(() => {
-    fetch("/api/stats")
-      .then((res) => res.json())
-      .then((data) => setJobCount(data.jobCount || null))
-      .catch(() => {});
+    let cancelled = false;
+    async function loadStats() {
+      try {
+        const cachedRaw = sessionStorage.getItem(STATS_CACHE_KEY);
+        if (cachedRaw) {
+          const parsed = JSON.parse(cachedRaw) as { jobCount?: number; ts?: number };
+          if (
+            typeof parsed.jobCount === "number" &&
+            typeof parsed.ts === "number" &&
+            Date.now() - parsed.ts < STATS_CACHE_TTL_MS
+          ) {
+            if (!cancelled) setJobCount(parsed.jobCount);
+            return;
+          }
+        }
+      } catch {
+        // Ignore sessionStorage errors
+      }
+
+      try {
+        const res = await fetch("/api/stats");
+        if (!res.ok) return;
+        const data = (await res.json()) as { jobCount?: number };
+        const count = data.jobCount || null;
+        if (!cancelled) setJobCount(count);
+        if (count) {
+          try {
+            sessionStorage.setItem(
+              STATS_CACHE_KEY,
+              JSON.stringify({ jobCount: count, ts: Date.now() })
+            );
+          } catch {
+            // Ignore sessionStorage quota errors
+          }
+        }
+      } catch {
+        // Ignore network errors
+      }
+    }
+    loadStats();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const [newsletterEmail, setNewsletterEmail] = useState("");
@@ -125,7 +167,7 @@ export default function Footer() {
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-8 mb-8">
           {/* Brand */}
           <div className="col-span-2 sm:col-span-3 md:col-span-1">
-            <Link href="/" className="text-lg font-bold text-white mb-3 block">
+            <Link href="/" prefetch={false} className="text-lg font-bold text-white mb-3 block">
               Frontend<span className="text-[#60a5fa]">Engineers</span>
             </Link>
             <p className="text-gray-500 text-xs leading-relaxed">
@@ -137,12 +179,12 @@ export default function Footer() {
           <div>
             <h3 className="text-white font-semibold mb-3 uppercase tracking-wider text-xs">Remote by Tech</h3>
             <ul className="space-y-2 text-xs">
-              <li><Link href="/remote-react-jobs" className="text-gray-400 hover:text-white transition-colors">React Jobs</Link></li>
-              <li><Link href="/remote-nextjs-jobs" className="text-gray-400 hover:text-white transition-colors">Next.js Jobs</Link></li>
-              <li><Link href="/remote-vue-jobs" className="text-gray-400 hover:text-white transition-colors">Vue.js Jobs</Link></li>
-              <li><Link href="/remote-angular-jobs" className="text-gray-400 hover:text-white transition-colors">Angular Jobs</Link></li>
-              <li><Link href="/remote-typescript-jobs" className="text-gray-400 hover:text-white transition-colors">TypeScript Jobs</Link></li>
-              <li><Link href="/remote-senior-frontend-jobs" className="text-gray-400 hover:text-white transition-colors">Senior Frontend</Link></li>
+              <li><Link href="/remote-react-jobs" prefetch={false} className="text-gray-400 hover:text-white transition-colors">React Jobs</Link></li>
+              <li><Link href="/remote-nextjs-jobs" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Next.js Jobs</Link></li>
+              <li><Link href="/remote-vue-jobs" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Vue.js Jobs</Link></li>
+              <li><Link href="/remote-angular-jobs" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Angular Jobs</Link></li>
+              <li><Link href="/remote-typescript-jobs" prefetch={false} className="text-gray-400 hover:text-white transition-colors">TypeScript Jobs</Link></li>
+              <li><Link href="/remote-senior-frontend-jobs" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Senior Frontend</Link></li>
             </ul>
           </div>
 
@@ -150,10 +192,10 @@ export default function Footer() {
           <div>
             <h3 className="text-white font-semibold mb-3 uppercase tracking-wider text-xs">Remote by Region</h3>
             <ul className="space-y-2 text-xs">
-              <li><Link href="/remote-frontend-jobs-europe" className="text-gray-400 hover:text-white transition-colors">Europe</Link></li>
-              <li><Link href="/remote-frontend-jobs-usa" className="text-gray-400 hover:text-white transition-colors">USA</Link></li>
-              <li><Link href="/remote-frontend-jobs-india" className="text-gray-400 hover:text-white transition-colors">India</Link></li>
-              <li><Link href="/remote-frontend-jobs-worldwide" className="text-gray-400 hover:text-white transition-colors">Worldwide</Link></li>
+              <li><Link href="/remote-frontend-jobs-europe" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Europe</Link></li>
+              <li><Link href="/remote-frontend-jobs-usa" prefetch={false} className="text-gray-400 hover:text-white transition-colors">USA</Link></li>
+              <li><Link href="/remote-frontend-jobs-india" prefetch={false} className="text-gray-400 hover:text-white transition-colors">India</Link></li>
+              <li><Link href="/remote-frontend-jobs-worldwide" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Worldwide</Link></li>
             </ul>
           </div>
 
@@ -161,12 +203,12 @@ export default function Footer() {
           <div>
             <h3 className="text-white font-semibold mb-3 uppercase tracking-wider text-xs">Platform</h3>
             <ul className="space-y-2 text-xs">
-              <li><Link href="/" className="text-gray-400 hover:text-white transition-colors">Browse {jobCount ? `${jobCount}+` : ''} Jobs</Link></li>
-              <li><Link href="/pricing" className="text-gray-400 hover:text-white transition-colors">Pricing</Link></li>
-              <li><Link href="/employers/pricing" className="text-gray-400 hover:text-white transition-colors font-medium">For Employers</Link></li>
-              <li><Link href="/blog" className="text-gray-400 hover:text-white transition-colors">Blog</Link></li>
-              <li><Link href="/contact" className="text-gray-400 hover:text-white transition-colors">Contact</Link></li>
-              <li><Link href="/about" className="text-gray-400 hover:text-white transition-colors">About</Link></li>
+              <li><Link href="/" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Browse {jobCount ? `${jobCount}+` : ''} Jobs</Link></li>
+              <li><Link href="/pricing" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Pricing</Link></li>
+              <li><Link href="/employers/pricing" prefetch={false} className="text-gray-400 hover:text-white transition-colors font-medium">For Employers</Link></li>
+              <li><Link href="/blog" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Blog</Link></li>
+              <li><Link href="/contact" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Contact</Link></li>
+              <li><Link href="/about" prefetch={false} className="text-gray-400 hover:text-white transition-colors">About</Link></li>
             </ul>
           </div>
 
@@ -174,10 +216,10 @@ export default function Footer() {
           <div>
             <h3 className="text-white font-semibold mb-3 uppercase tracking-wider text-xs">Legal</h3>
             <ul className="space-y-2 text-xs">
-              <li><Link href="/legal/terms-of-service" className="text-gray-400 hover:text-white transition-colors">Terms of Service</Link></li>
-              <li><Link href="/legal/privacy-policy" className="text-gray-400 hover:text-white transition-colors">Privacy Policy</Link></li>
-              <li><Link href="/legal/refund-policy" className="text-gray-400 hover:text-white transition-colors">Refund Policy</Link></li>
-              <li><Link href="/legal/disclaimer" className="text-gray-400 hover:text-white transition-colors">Disclaimer</Link></li>
+              <li><Link href="/legal/terms-of-service" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Terms of Service</Link></li>
+              <li><Link href="/legal/privacy-policy" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Privacy Policy</Link></li>
+              <li><Link href="/legal/refund-policy" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Refund Policy</Link></li>
+              <li><Link href="/legal/disclaimer" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Disclaimer</Link></li>
             </ul>
           </div>
         </div>
@@ -185,7 +227,7 @@ export default function Footer() {
         <div className="border-t border-white/10 pt-5 flex flex-col sm:flex-row justify-between items-center gap-3 text-xs text-gray-500">
           <p>&copy; {currentYear} FrontendEngineers.com</p>
           <div className="flex items-center gap-4">
-            <Link href="/contact" className="hover:text-white transition-colors">Contact Support</Link>
+            <Link href="/contact" prefetch={false} className="hover:text-white transition-colors">Contact Support</Link>
             <a href="https://www.linkedin.com/company/frontend-engineers-fe/" target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors">LinkedIn</a>
             <span className="text-gray-600">Secure payments by Dodo Payments &amp; PayPal</span>
           </div>

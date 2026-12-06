@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAdminAuth, getAdminDb } from "@/lib/firebase-admin";
-import { loadJobsFromFile } from "@/lib/jobs.server";
+import { findJobInFileBySlug } from "@/lib/jobs.server";
 import type { Job } from "@/lib/jobs";
 
 export async function GET(
@@ -38,8 +38,7 @@ export async function GET(
       }
     }
 
-    const jobs = loadJobsFromFile();
-    let job = jobs.find((j) => j.slug === slug || j.id === slug);
+    let job = findJobInFileBySlug(slug);
 
     if (!job) {
       try {
@@ -64,7 +63,7 @@ export async function GET(
 
     // If premium, return the full job object but strip salary
     const secureJob = { ...job };
-    return NextResponse.json(secureJob, { headers: { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300' } });
+    return NextResponse.json(secureJob, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
     console.error("Jobs API error:", error);
     return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });

@@ -701,7 +701,7 @@ export default function ReferralsPage() {
   const [showForm, setShowForm] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
 
-  const fetchReferrals = useCallback(async () => {
+  const fetchReferrals = useCallback(async (forceFresh = false) => {
     try {
       const headers: Record<string, string> = {};
       if (user) {
@@ -715,7 +715,7 @@ export default function ReferralsPage() {
 
       const res = await fetch("/api/referrals", {
         headers,
-        cache: "no-store",
+        ...(forceFresh && { cache: "no-store" }),
       });
       if (res.ok) {
         const data = await res.json();
@@ -731,7 +731,7 @@ export default function ReferralsPage() {
   const handleRefresh = async () => {
     setIsRefreshing(true);
     setRefreshNotice(null);
-    await fetchReferrals();
+    await fetchReferrals(true);
     setIsRefreshing(false);
     setRefreshNotice("Checked just now. Waiting for other referrals to populate.");
     setTimeout(() => setRefreshNotice(null), 4000);

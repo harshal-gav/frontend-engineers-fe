@@ -4,6 +4,7 @@ import crypto from 'crypto';
 
 import { autoTagJob } from '@/lib/job-tagger';
 import { isValidPublicHttpUrl } from '@/lib/jobs';
+import { invalidateJobsCache } from '@/lib/jobs-cache';
 
 export async function POST(req: Request) {
   try {
@@ -72,6 +73,7 @@ export async function POST(req: Request) {
 
     // Use Firestore auto-id if we don't want to enforce our own, but using crypto is fine
     await db.collection('jobs').doc(newJob.id).set(newJob);
+    invalidateJobsCache();
 
     return NextResponse.json({ success: true, job: newJob }, { status: 201 });
 

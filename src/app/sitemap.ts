@@ -1,5 +1,5 @@
 import { MetadataRoute } from 'next';
-import { loadJobsFromFile, filterActiveJobs } from '@/lib/jobs.server';
+import { getRawFileJobs, filterActiveJobs } from '@/lib/jobs.server';
 import { ALL_LANDING_PAGES } from '@/lib/landing-pages';
 
 export const revalidate = false; // Pure SSG (generated statically at build time; refreshed on daily deployments)
@@ -95,7 +95,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
   // ─── 3. Active Job Detail Pages ───────────────────────
   let jobPages: MetadataRoute.Sitemap = [];
   try {
-    const allJobs = loadJobsFromFile();
+    const allJobs = getRawFileJobs();
     const activeJobs = filterActiveJobs(allJobs);
 
     jobPages = activeJobs.map((job) => ({

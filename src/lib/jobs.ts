@@ -46,6 +46,14 @@ export interface Job {
   salaryCurrency?: string | null;
 }
 
+export interface RelatedJobSummary {
+  id: string;
+  slug?: string;
+  title: string;
+  company: { name: string };
+  aiTags?: { stack?: string[] };
+}
+
 /**
  * Teaser version of a job - fields that free users can see.
  * The applyUrl and salary fields are securely masked on the server so they cannot be inspected in the network tab.

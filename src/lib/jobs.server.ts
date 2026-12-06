@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { generateSlug, type Job } from "./jobs";
+import { FIRESTORE_CACHE_TTL_MS, jobsCacheState } from "./jobs-cache";
 
 // Companies whose Clearbit logos are known to actually work (real domains)
 const KNOWN_GOOD_LOGO_DOMAINS = new Set([
@@ -130,26 +131,103 @@ export function isTopTierJob(job: Job): boolean {
   return realLogo && !isConsultancy(companyName);
 }
 
+let cachedSpacedFileJobs: Job[] | null = null;
+let cachedRawFileJobs: Job[] | null = null;
+let cachedJobsBySlug: Map<string, Job> | null = null;
+let cachedJobsByPrefix8: Map<string, Job> | null = null;
+
+export { invalidateJobsCache } from "./jobs-cache";
+
+function ensureFileJobsLoaded(): {
+  rawJobs: Job[];
+  bySlug: Map<string, Job>;
+  byPrefix8: Map<string, Job>;
+} {
+  if (cachedRawFileJobs && cachedJobsBySlug && cachedJobsByPrefix8) {
+    return {
+      rawJobs: cachedRawFileJobs,
+      bySlug: cachedJobsBySlug,
+      byPrefix8: cachedJobsByPrefix8,
+    };
+  }
+
+  const jobsPath = path.join(process.cwd(), "data", "jobs.json");
+  if (!fs.existsSync(jobsPath)) {
+    cachedRawFileJobs = [];
+    cachedJobsBySlug = new Map();
+    cachedJobsByPrefix8 = new Map();
+    return {
+      rawJobs: cachedRawFileJobs,
+      bySlug: cachedJobsBySlug,
+      byPrefix8: cachedJobsByPrefix8,
+    };
+  }
+
+  const raw = fs.readFileSync(jobsPath, "utf-8");
+  const parsed: Job[] = JSON.parse(raw);
+
+  const enriched: Job[] = [];
+  const bySlug = new Map<string, Job>();
+  const byPrefix8 = new Map<string, Job>();
+
+  for (const job of parsed) {
+    const slug = generateSlug(job);
+    const enrichedJob: Job = {
+      ...job,
+      slug,
+      isCareerUrl: (job.applyUrl || "").toLowerCase().includes("career"),
+    };
+    enriched.push(enrichedJob);
+    bySlug.set(slug, enrichedJob);
+    if (job.slug && job.slug !== slug) {
+      bySlug.set(job.slug, enrichedJob);
+    }
+    if (enrichedJob.id) {
+      bySlug.set(enrichedJob.id, enrichedJob);
+      const prefix = enrichedJob.id.slice(0, 8).toLowerCase();
+      if (!byPrefix8.has(prefix)) {
+        byPrefix8.set(prefix, enrichedJob);
+      }
+    }
+  }
+
+  cachedRawFileJobs = enriched;
+  cachedJobsBySlug = bySlug;
+  cachedJobsByPrefix8 = byPrefix8;
+
+  return { rawJobs: enriched, bySlug, byPrefix8 };
+}
+
+export function getRawFileJobs(): Job[] {
+  return ensureFileJobsLoaded().rawJobs;
+}
+
+export function findJobInFileBySlug(slug: string): Job | undefined {
+  const { bySlug } = ensureFileJobsLoaded();
+  return bySlug.get(slug);
+}
+
+export function findJobInFileByPrefix8(prefix8: string): Job | undefined {
+  const { byPrefix8 } = ensureFileJobsLoaded();
+  return byPrefix8.get(prefix8.toLowerCase());
+}
+
 /**
  * Read and parse jobs.json from the data directory.
  * Filters to remote + frontend-relevant jobs, enriches with slug, excludes dead jobs.
  * Deduplicates, pushes no-logo jobs to bottom, and spaces out same-company listings.
+ * Cached in memory per serverless instance because data/jobs.json is immutable per deploy.
  * This is a server-side only function.
  */
 export function loadJobsFromFile(): Job[] {
-  const jobsPath = path.join(process.cwd(), "data", "jobs.json");
-  if (!fs.existsSync(jobsPath)) return [];
+  if (cachedSpacedFileJobs) {
+    return cachedSpacedFileJobs;
+  }
 
-  const raw = fs.readFileSync(jobsPath, "utf-8");
-  const rawJobs: Job[] = JSON.parse(raw);
+  const { rawJobs } = ensureFileJobsLoaded();
+  if (rawJobs.length === 0) return [];
 
-  // Include all jobs, enrich with slug
-  const validJobs = rawJobs
-    .map((job) => ({
-      ...job,
-      slug: generateSlug(job),
-      isCareerUrl: (job.applyUrl || "").toLowerCase().includes("career"),
-    }));
+  const validJobs = [...rawJobs];
 
   // Sort: Jobs with logos first, then frontend titles, then by date
   validJobs.sort((a, b) => {
@@ -182,9 +260,9 @@ export function loadJobsFromFile(): Job[] {
   const spacedCareer = spaceOutCompanies(careerTier, 6);
   const spacedOther = spaceOutCompanies(otherTier, 6);
 
-  const finalJobs = spaceOutCompanies([...spacedCareer, ...spacedOther], 6);
-  
-  return finalJobs;
+  cachedSpacedFileJobs = spaceOutCompanies([...spacedCareer, ...spacedOther], 6);
+
+  return cachedSpacedFileJobs;
 }
 
 /**
@@ -249,6 +327,42 @@ export function filterActiveJobs(jobs: Job[]): Job[] {
   });
 }
 
+async function getFirestoreJobsCached(): Promise<Job[]> {
+  const now = Date.now();
+  if (
+    jobsCacheState.firestoreJobs &&
+    now - jobsCacheState.firestoreFetchedAt < FIRESTORE_CACHE_TTL_MS
+  ) {
+    return jobsCacheState.firestoreJobs;
+  }
+
+  try {
+    const { getAdminDb } = await import("@/lib/firebase-admin");
+    const db = getAdminDb();
+    const firestoreJobsSnapshot = await db.collection("jobs").orderBy("postedAt", "desc").get();
+    const firestoreJobs: Job[] = [];
+    firestoreJobsSnapshot.forEach((doc) => {
+      const data = doc.data() as Job;
+      const rawPostedAt = data.postedAt as unknown;
+      if (
+        rawPostedAt &&
+        typeof rawPostedAt === "object" &&
+        "toDate" in rawPostedAt &&
+        typeof (rawPostedAt as { toDate: () => Date }).toDate === "function"
+      ) {
+        data.postedAt = (rawPostedAt as { toDate: () => Date }).toDate().toISOString();
+      }
+      firestoreJobs.push(data);
+    });
+    jobsCacheState.firestoreJobs = firestoreJobs;
+    jobsCacheState.firestoreFetchedAt = now;
+    return firestoreJobs;
+  } catch {
+    // In offline, test, or build environments without Firebase credentials, fallback gracefully to fileJobs
+    return [];
+  }
+}
+
 /**
  * Single source of truth for active job inventory across the entire application.
  * Loads jobs from local store and optionally merges active employer jobs from Firestore.
@@ -258,22 +372,9 @@ export async function getActiveJobs(options: { includeFirestore?: boolean } = { 
   let allJobs = [...fileJobs];
 
   if (options.includeFirestore) {
-    try {
-      const { getAdminDb } = await import("@/lib/firebase-admin");
-      const db = getAdminDb();
-      const firestoreJobsSnapshot = await db.collection("jobs").orderBy("postedAt", "desc").get();
-      const firestoreJobs: Job[] = [];
-      firestoreJobsSnapshot.forEach((doc) => {
-        const data = doc.data() as Job;
-        const rawPostedAt = data.postedAt as unknown;
-        if (rawPostedAt && typeof rawPostedAt === "object" && "toDate" in rawPostedAt && typeof (rawPostedAt as { toDate: () => Date }).toDate === "function") {
-          data.postedAt = (rawPostedAt as { toDate: () => Date }).toDate().toISOString();
-        }
-        firestoreJobs.push(data);
-      });
+    const firestoreJobs = await getFirestoreJobsCached();
+    if (firestoreJobs.length > 0) {
       allJobs = [...firestoreJobs, ...allJobs];
-    } catch {
-      // In offline, test, or build environments without Firebase credentials, fallback gracefully to fileJobs
     }
   }
 
@@ -282,9 +383,20 @@ export async function getActiveJobs(options: { includeFirestore?: boolean } = { 
 
 /**
  * Single source of truth for all job inventory statistics across the website.
+ * Uses unspaced raw file jobs + cached Firestore jobs to avoid expensive sorting work.
  */
 export async function getJobInventoryStats(options: { includeFirestore?: boolean } = { includeFirestore: true }) {
-  const activeJobs = await getActiveJobs(options);
+  const { rawJobs } = ensureFileJobsLoaded();
+  let allJobs = rawJobs;
+
+  if (options.includeFirestore) {
+    const firestoreJobs = await getFirestoreJobsCached();
+    if (firestoreJobs.length > 0) {
+      allJobs = [...firestoreJobs, ...rawJobs];
+    }
+  }
+
+  const activeJobs = filterActiveJobs(allJobs);
   const uniqueCompanies = new Set(
     activeJobs.map((j) => (j.company?.name || "").trim().toLowerCase()).filter(Boolean)
   );

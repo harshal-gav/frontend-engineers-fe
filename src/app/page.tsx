@@ -167,32 +167,32 @@ export default async function HomePage() {
               </h3>
               <ul className="space-y-2 text-sm">
                 <li>
-                  <Link href="/remote-react-jobs" className="text-[#2563eb] hover:underline font-medium">
+                  <Link href="/remote-react-jobs" prefetch={false} className="text-[#2563eb] hover:underline font-medium">
                     Remote React Developer Jobs →
                   </Link>
                 </li>
                 <li>
-                  <Link href="/remote-nextjs-jobs" className="text-[#2563eb] hover:underline font-medium">
+                  <Link href="/remote-nextjs-jobs" prefetch={false} className="text-[#2563eb] hover:underline font-medium">
                     Remote Next.js Developer Jobs →
                   </Link>
                 </li>
                 <li>
-                  <Link href="/remote-vue-jobs" className="text-[#2563eb] hover:underline font-medium">
+                  <Link href="/remote-vue-jobs" prefetch={false} className="text-[#2563eb] hover:underline font-medium">
                     Remote Vue.js Developer Jobs →
                   </Link>
                 </li>
                 <li>
-                  <Link href="/remote-angular-jobs" className="text-[#2563eb] hover:underline font-medium">
+                  <Link href="/remote-angular-jobs" prefetch={false} className="text-[#2563eb] hover:underline font-medium">
                     Remote Angular Developer Jobs →
                   </Link>
                 </li>
                 <li>
-                  <Link href="/remote-typescript-jobs" className="text-[#2563eb] hover:underline font-medium">
+                  <Link href="/remote-typescript-jobs" prefetch={false} className="text-[#2563eb] hover:underline font-medium">
                     Remote TypeScript Developer Jobs →
                   </Link>
                 </li>
                 <li>
-                  <Link href="/remote-senior-frontend-jobs" className="text-[#2563eb] hover:underline font-medium">
+                  <Link href="/remote-senior-frontend-jobs" prefetch={false} className="text-[#2563eb] hover:underline font-medium">
                     Remote Senior Frontend Jobs →
                   </Link>
                 </li>
@@ -205,22 +205,22 @@ export default async function HomePage() {
               </h3>
               <ul className="space-y-2 text-sm">
                 <li>
-                  <Link href="/remote-frontend-jobs-europe" className="text-[#2563eb] hover:underline font-medium">
+                  <Link href="/remote-frontend-jobs-europe" prefetch={false} className="text-[#2563eb] hover:underline font-medium">
                     Remote Frontend Jobs in Europe →
                   </Link>
                 </li>
                 <li>
-                  <Link href="/remote-frontend-jobs-usa" className="text-[#2563eb] hover:underline font-medium">
+                  <Link href="/remote-frontend-jobs-usa" prefetch={false} className="text-[#2563eb] hover:underline font-medium">
                     Remote Frontend Jobs in USA →
                   </Link>
                 </li>
                 <li>
-                  <Link href="/remote-frontend-jobs-india" className="text-[#2563eb] hover:underline font-medium">
+                  <Link href="/remote-frontend-jobs-india" prefetch={false} className="text-[#2563eb] hover:underline font-medium">
                     Remote Frontend Jobs in India →
                   </Link>
                 </li>
                 <li>
-                  <Link href="/remote-frontend-jobs-worldwide" className="text-[#2563eb] hover:underline font-medium">
+                  <Link href="/remote-frontend-jobs-worldwide" prefetch={false} className="text-[#2563eb] hover:underline font-medium">
                     Worldwide Remote Frontend Jobs →
                   </Link>
                 </li>

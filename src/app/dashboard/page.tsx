@@ -31,15 +31,17 @@ export default function DashboardPage() {
   
   const [prefs, setPrefs] = useState<UserPreferences | null>(null);
   const [allJobs, setAllJobs] = useState<Job[]>([]);
+  const [newTodayCount, setNewTodayCount] = useState<number>(0);
   const [isLoading, setIsLoading] = useState(true);
   const [showJobAlertForm, setShowJobAlertForm] = useState(false);
   const [mountTime] = useState(() => Date.now());
 
   // Calculate new jobs posted in the last 24 hours
-  const newJobs = useMemo(() => {
+  const newJobsCount = useMemo(() => {
+    if (!isSubscribed) return newTodayCount;
     const twentyFourHoursAgo = new Date(mountTime - 24 * 60 * 60 * 1000);
-    return allJobs.filter(j => j.postedAt && new Date(j.postedAt) > twentyFourHoursAgo);
-  }, [allJobs, mountTime]);
+    return allJobs.filter(j => j.postedAt && new Date(j.postedAt) > twentyFourHoursAgo).length;
+  }, [allJobs, mountTime, isSubscribed, newTodayCount]);
 
   // Guest users are now allowed to view the dashboard
 
@@ -48,26 +50,38 @@ export default function DashboardPage() {
       if (loading) return;
       trackEvent("dashboard_viewed");
       try {
-        let prefsRes, jobsRes;
+        let prefsRes, jobsRes, statsRes;
         if (user) {
           const token = await user.getIdToken();
           const headers = { Authorization: `Bearer ${token}` };
-          
-          [prefsRes, jobsRes] = await Promise.all([
-            fetch("/api/user/preferences", { headers }),
-            fetch("/api/jobs", { headers })
-          ]);
+
+          if (isSubscribed) {
+            [prefsRes, jobsRes] = await Promise.all([
+              fetch("/api/user/preferences", { headers }),
+              fetch("/api/jobs", { headers })
+            ]);
+          } else {
+            [prefsRes, statsRes] = await Promise.all([
+              fetch("/api/user/preferences", { headers }),
+              fetch("/api/stats")
+            ]);
+          }
         } else {
-          jobsRes = await fetch("/api/jobs");
+          statsRes = await fetch("/api/stats");
         }
 
         if (prefsRes?.ok) {
           const p = await prefsRes.json();
           setPrefs(p);
         }
-        
+
         if (jobsRes?.ok) {
           setAllJobs(await jobsRes.json());
+        }
+
+        if (statsRes?.ok) {
+          const statsData = await statsRes.json();
+          setNewTodayCount(statsData.newTodayCount || 0);
         }
       } catch (e) {
         console.error("Dashboard error:", e);
@@ -76,7 +90,7 @@ export default function DashboardPage() {
       }
     }
     loadData();
-  }, [user, loading]);
+  }, [user, loading, isSubscribed]);
 
   const handleSaveJob = async (jobId: string, e: React.MouseEvent) => {
     e.preventDefault();
@@ -262,10 +276,10 @@ export default function DashboardPage() {
 
           {/* New Since Last Visit */}
           <div className="glass-card p-6 bg-white rounded-2xl border border-[#e2e2e6] shadow-sm flex flex-col justify-center text-center">
-             <div className="text-4xl font-black text-gray-900 mb-1">{newJobs.length}</div>
+             <div className="text-4xl font-black text-gray-900 mb-1">{newJobsCount}</div>
              <p className="text-sm text-gray-500 font-medium uppercase tracking-wider">New Frontend Jobs</p>
              <p className="text-xs text-gray-400 mt-1">In the last 24 hours</p>
-             <Link href="/?sort=recent" className="mt-4 text-[#2563eb] font-bold text-sm hover:underline">View new jobs →</Link>
+             <Link href="/?sort=recent" prefetch={false} className="mt-4 text-[#2563eb] font-bold text-sm hover:underline">View new jobs →</Link>
           </div>
 
         </div>

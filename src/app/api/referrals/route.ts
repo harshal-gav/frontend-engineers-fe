@@ -86,9 +86,6 @@ export async function POST(request: NextRequest) {
   }
 }
 
-export const dynamic = "force-dynamic";
-export const revalidate = 0;
-
 export async function GET(request: NextRequest) {
   try {
     const authHeader = request.headers.get("authorization");
@@ -166,6 +163,14 @@ export async function GET(request: NextRequest) {
 
     const responseHeaders = new Headers();
     responseHeaders.set("Vary", "Authorization");
+    if (!authHeader) {
+      responseHeaders.set(
+        "Cache-Control",
+        "public, max-age=60, s-maxage=300, stale-while-revalidate=3600"
+      );
+    } else {
+      responseHeaders.set("Cache-Control", "private, max-age=60");
+    }
 
     return NextResponse.json(referrals, {
       headers: responseHeaders,

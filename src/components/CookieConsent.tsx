@@ -34,7 +34,7 @@ export default function CookieConsent() {
           <h3 className="text-gray-900 font-semibold text-lg mb-2">We value your privacy</h3>
           <p className="text-sm text-gray-600 leading-relaxed">
             We use cookies to enhance your browsing experience, serve personalized content, and analyze our traffic. By clicking &quot;Accept All&quot;, you consent to our use of cookies. 
-            Read our <Link href="/legal/privacy-policy" className="text-[#2563eb] hover:underline">Privacy Policy</Link> for more information.
+            Read our <Link href="/legal/privacy-policy" prefetch={false} className="text-[#2563eb] hover:underline">Privacy Policy</Link> for more information.
           </p>
         </div>
 

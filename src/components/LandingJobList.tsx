@@ -27,6 +27,7 @@ export default function LandingJobList({ jobs }: { jobs: Job[] }) {
           <Link
             key={job.id}
             href={`/jobs/${slug}`}
+            prefetch={false}
             className="block p-4 sm:p-5 rounded-xl border border-[#e2e2e6] bg-white hover:border-[#2563eb] hover:shadow-md transition-all group"
           >
             <div className="flex items-start gap-3 sm:gap-4">

@@ -3,6 +3,8 @@ import { Metadata } from "next";
 import type { Job } from "@/lib/jobs";
 import { loadJobsFromFile } from "@/lib/jobs.server";
 
+export const revalidate = false;
+
 export const metadata: Metadata = {
   title: "Sitemap",
   description: "Navigate all pages, job listings, and technology categories on FrontendEngineers.com.",
@@ -38,11 +40,11 @@ export default function HTMLSitemapPage() {
           <div>
             <h2 className="text-2xl font-semibold text-gray-900 mb-4 border-b border-[#e2e2e6] pb-2">Main Pages</h2>
             <ul className="space-y-3">
-              <li><Link href="/" className="hover:text-[#2563eb]">Home - Browse Remote Frontend Jobs</Link></li>
-              <li><Link href="/about" className="hover:text-[#2563eb]">About FrontendEngineers.com</Link></li>
-              <li><Link href="/pricing" className="hover:text-[#2563eb]">Pricing / Pro Membership</Link></li>
-              <li><Link href="/employers/pricing" className="hover:text-[#2563eb]">For Employers</Link></li>
-              <li><Link href="/blog" className="hover:text-[#2563eb]">Blog</Link></li>
+              <li><Link href="/" prefetch={false} className="hover:text-[#2563eb]">Home - Browse Remote Frontend Jobs</Link></li>
+              <li><Link href="/about" prefetch={false} className="hover:text-[#2563eb]">About FrontendEngineers.com</Link></li>
+              <li><Link href="/pricing" prefetch={false} className="hover:text-[#2563eb]">Pricing / Pro Membership</Link></li>
+              <li><Link href="/employers/pricing" prefetch={false} className="hover:text-[#2563eb]">For Employers</Link></li>
+              <li><Link href="/blog" prefetch={false} className="hover:text-[#2563eb]">Blog</Link></li>
             </ul>
           </div>
 
@@ -52,10 +54,10 @@ export default function HTMLSitemapPage() {
           <div>
             <h2 className="text-2xl font-semibold text-gray-900 mb-4 border-b border-[#e2e2e6] pb-2">Legal</h2>
             <ul className="space-y-3">
-              <li><Link href="/legal/terms-of-service" className="hover:text-[#2563eb]">Terms of Service</Link></li>
-              <li><Link href="/legal/privacy-policy" className="hover:text-[#2563eb]">Privacy Policy</Link></li>
-              <li><Link href="/legal/refund-policy" className="hover:text-[#2563eb]">Cancellation and Refund Policy</Link></li>
-              <li><Link href="/legal/disclaimer" className="hover:text-[#2563eb]">Job Board Disclaimer</Link></li>
+              <li><Link href="/legal/terms-of-service" prefetch={false} className="hover:text-[#2563eb]">Terms of Service</Link></li>
+              <li><Link href="/legal/privacy-policy" prefetch={false} className="hover:text-[#2563eb]">Privacy Policy</Link></li>
+              <li><Link href="/legal/refund-policy" prefetch={false} className="hover:text-[#2563eb]">Cancellation and Refund Policy</Link></li>
+              <li><Link href="/legal/disclaimer" prefetch={false} className="hover:text-[#2563eb]">Job Board Disclaimer</Link></li>
             </ul>
           </div>
         </div>
@@ -66,7 +68,7 @@ export default function HTMLSitemapPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3">
             {jobs.slice(0, 100).map((job) => (
               <div key={job.id} className="truncate">
-                <Link href={`/jobs/${job.slug || job.id}`} className="text-sm hover:text-[#2563eb]">
+                <Link href={`/jobs/${job.slug || job.id}`} prefetch={false} className="text-sm hover:text-[#2563eb]">
                   {job.title} at {job.company?.name || "Unknown"}
                 </Link>
               </div>

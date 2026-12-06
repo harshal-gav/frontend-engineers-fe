@@ -1,8 +1,21 @@
 import Link from 'next/link';
 import { Metadata } from 'next';
+import { notFound } from 'next/navigation';
+
+export const revalidate = false;
+export const dynamicParams = false;
+
+const PUBLISHED_BLOG_SLUGS = ['how-to-get-remote-frontend-job-2026'];
+
+export function generateStaticParams() {
+  return PUBLISHED_BLOG_SLUGS.map((slug) => ({ slug }));
+}
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
+  if (!PUBLISHED_BLOG_SLUGS.includes(slug)) {
+    return { title: 'Post Not Found' };
+  }
   const rawTitle = slug
     .replace(/-/g, ' ')
     .replace(/\b\w/g, (c) => c.toUpperCase());
@@ -44,6 +57,9 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 
 export default async function BlogPostPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
+  if (!PUBLISHED_BLOG_SLUGS.includes(slug)) {
+    notFound();
+  }
   const title = slug
     .replace(/-/g, ' ')
     .replace(/\b\w/g, (c) => c.toUpperCase());

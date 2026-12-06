@@ -90,6 +90,9 @@ export default async function LegalPage({ params }: LegalPageProps) {
 }
 
 // Generate static params for all legal pages so they are built statically
+export const revalidate = false;
+export const dynamicParams = false;
+
 export function generateStaticParams() {
   const legalDir = path.join(process.cwd(), "content", "legal");
   

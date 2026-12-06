@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { type Job, hasSourceDescription, formatLocation } from "@/lib/jobs";
+import { type Job, type RelatedJobSummary, hasSourceDescription, formatLocation } from "@/lib/jobs";
 import UpgradeModal, { type UpgradeContext } from "@/components/UpgradeModal";
 
 import { useState, useSyncExternalStore } from "react";
@@ -30,7 +30,7 @@ const LOGO_GRADIENTS = [
 
 interface JobDetailProps {
   job: Job;
-  relatedJobs?: Job[];
+  relatedJobs?: RelatedJobSummary[];
 }
 
 export default function JobDetail({ job, relatedJobs = [] }: JobDetailProps) {
@@ -314,6 +314,7 @@ export default function JobDetail({ job, relatedJobs = [] }: JobDetailProps) {
               <Link
                 key={relJob.id}
                 href={`/jobs/${relJob.slug || relJob.id}`}
+                prefetch={false}
                 className="p-4 rounded-xl border border-[var(--border-card)] hover:border-[#2563eb] bg-[var(--bg-secondary)] hover:bg-white transition-all block group"
               >
                 <div className="flex items-center justify-between text-xs text-[var(--text-muted)] mb-1">
