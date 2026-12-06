@@ -102,6 +102,22 @@ export function timeAgo(dateStr: string | null): string {
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
+/**
+ * Returns true if the job was posted within the given number of hours (default 72h).
+ */
+export function isPostedWithinHours(
+  dateStr: string | null,
+  hours = 72,
+  nowMs = Date.now()
+): boolean {
+  if (!dateStr) return false;
+  const postedMs = new Date(dateStr).getTime();
+  if (Number.isNaN(postedMs)) return false;
+
+  const diffMs = nowMs - postedMs;
+  return diffMs >= 0 && diffMs < hours * 3600000;
+}
+
 export function maskJobForTeaser(job: Job): TeaserJob {
   return {
     ...job,

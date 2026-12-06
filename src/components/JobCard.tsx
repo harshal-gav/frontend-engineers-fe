@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { timeAgo, formatLocation, type Job } from "@/lib/jobs";
+import { timeAgo, formatLocation, isPostedWithinHours, type Job } from "@/lib/jobs";
 
 // ─── Config ──────────────────────────────────────────────
 
@@ -51,6 +51,7 @@ export default function JobCard({
   const gradientIndex =
     (job.company?.name || "X").charCodeAt(0) % LOGO_COLORS.length;
   const postedDate = timeAgo(job.postedAt);
+  const showUrgencyTag = isPostedWithinHours(job.postedAt, 72);
 
   // Locked cards link to pricing, unlocked cards link to job detail
   const slug = job.slug || job.id;
@@ -163,8 +164,8 @@ export default function JobCard({
           </div>
         </div>
 
-        {/* Urgency Tag */}
-        {(postedDate.includes("h ago") || postedDate.includes("m ago")) && (
+        {/* Urgency Tag (within 72 hours of posting) */}
+        {showUrgencyTag && (
           <div className={`text-[11px] font-semibold text-red-600 bg-red-50 border border-red-100 px-2 py-1.5 rounded-md w-fit mb-2 ${isLocked ? "relative z-10" : ""}`}>
             🔥 Posted {postedDate.toLowerCase()} - Be one of the first to apply
           </div>
