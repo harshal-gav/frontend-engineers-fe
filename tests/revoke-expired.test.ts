@@ -8,7 +8,7 @@
  */
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { parseExpiryDate, shouldRevokeUser, revokeExpiredUsers } = require('../scripts/revoke-expired');
+const { parseExpiryDate, shouldRevokeUser, resolveDodoExpiredAction, revokeExpiredUsers } = require('../scripts/revoke-expired');
 
 function assert(condition: boolean, message: string) {
   if (!condition) {
@@ -120,6 +120,58 @@ async function runTests() {
     'Active paid user with future expiry is kept'
   );
 
+  assert(
+    shouldRevokeUser(
+      {
+        isPremium: true,
+        subscriptionPaymentStatus: 'processing',
+        cancel_at_period_end: false,
+        subscriptionExpiresAt: '2026-12-05T12:00:00.000Z', // 36h before now
+      },
+      now
+    ).revoke === false,
+    'Processing renewal within 72h grace window is NOT revoked'
+  );
+
+  assert(
+    shouldRevokeUser(
+      {
+        isPremium: true,
+        subscriptionPaymentStatus: 'processing',
+        cancel_at_period_end: false,
+        subscriptionExpiresAt: '2026-12-03T23:59:59.000Z', // >72h before now
+      },
+      now
+    ).revoke === true,
+    'Processing renewal past 72h grace window IS revoked'
+  );
+
+  assert(
+    shouldRevokeUser(
+      {
+        isPremium: true,
+        subscriptionPaymentStatus: 'processing',
+        processingGraceApplied: true,
+        subscriptionExpiresAt: '2026-12-06T23:59:59.000Z',
+      },
+      now
+    ).revoke === true,
+    'Already-extended processing grace expiry is revoked without stacking another 72h'
+  );
+
+  assert(
+    shouldRevokeUser(
+      {
+        isPremium: true,
+        subscriptionPaymentStatus: 'processing',
+        cancel_at_period_end: true,
+        subscriptionExpiresAt: '2026-12-06T23:59:59.000Z',
+      },
+      now
+    ).revoke === true,
+    'Cancelled subscription past expiry is revoked even if status was processing'
+  );
+
   // 3. End-to-end revokeExpiredUsers on MockFirestore
   const db = new MockFirestore();
   db.seed('expired_str', {
@@ -175,6 +227,121 @@ async function runTests() {
   assert(
     db.getUser('admin_acc')?.isPremium === true && db.getUser('valid_paid')?.isPremium === true,
     'Admin and valid paid users remain intact'
+  );
+
+  // 4. Dodo live verification during revocation: processing renewal, missed succeeded webhook, failed renewal, and API error fallback
+  const dodoDb = new MockFirestore();
+  dodoDb.seed('dodo_processing', {
+    email: 'proc@example.com',
+    isPremium: true,
+    isSubscribed: true,
+    paymentGateway: 'dodo',
+    dodoSubscriptionId: 'sub_proc',
+    subscriptionPaymentStatus: 'active',
+    subscriptionExpiresAt: '2026-12-06T12:00:00.000Z',
+  });
+  dodoDb.seed('dodo_missed_webhook', {
+    email: 'synced@example.com',
+    isPremium: true,
+    isSubscribed: true,
+    paymentGateway: 'dodo',
+    dodoSubscriptionId: 'sub_sync',
+    subscriptionPaymentStatus: 'active',
+    subscriptionExpiresAt: '2026-12-06T12:00:00.000Z',
+  });
+  dodoDb.seed('dodo_stale_processing', {
+    email: 'stale@example.com',
+    isPremium: true,
+    isSubscribed: true,
+    paymentGateway: 'dodo',
+    dodoSubscriptionId: 'sub_stale',
+    subscriptionPaymentStatus: 'active',
+    subscriptionExpiresAt: '2026-12-02T12:00:00.000Z',
+  });
+  dodoDb.seed('dodo_api_err_recent', {
+    email: 'recent_err@example.com',
+    isPremium: true,
+    isSubscribed: true,
+    paymentGateway: 'dodo',
+    dodoSubscriptionId: 'sub_err',
+    subscriptionPaymentStatus: 'active',
+    subscriptionExpiresAt: '2026-12-06T12:00:00.000Z',
+  });
+
+  const dodoStates: Record<string, Record<string, unknown>> = {
+    sub_proc: {
+      subscriptionStatus: 'active',
+      nextBillingDate: '2027-01-06T12:00:00.000Z',
+      cancelAtNextBillingDate: false,
+      latestPaymentStatus: 'processing',
+      latestPaymentCreatedAt: '2026-12-06T12:00:10.000Z',
+    },
+    sub_sync: {
+      subscriptionStatus: 'active',
+      nextBillingDate: '2027-01-06T12:00:00.000Z',
+      cancelAtNextBillingDate: false,
+      latestPaymentStatus: 'succeeded',
+      latestPaymentCreatedAt: '2026-12-06T12:00:10.000Z',
+    },
+    sub_stale: {
+      subscriptionStatus: 'active',
+      nextBillingDate: '2027-01-02T12:00:00.000Z',
+      cancelAtNextBillingDate: false,
+      latestPaymentStatus: 'processing',
+      latestPaymentCreatedAt: '2026-12-02T12:00:10.000Z',
+    },
+  };
+
+  const dodoResult = await revokeExpiredUsers(dodoDb, {
+    now,
+    checkDodoSubscription: async (subId: string) => {
+      if (subId === 'sub_err') throw new Error('Dodo 503');
+      return dodoStates[subId];
+    },
+  });
+
+  assert(
+    dodoResult.checkedCount === 4 &&
+      dodoResult.revokedCount === 1 &&
+      dodoResult.graceExtendedCount === 1 &&
+      dodoResult.syncedCount === 1,
+    'revokeExpiredUsers handles processing grace, missed succeeded sync, stale processing revocation, and recent API error skip'
+  );
+  assert(
+    dodoDb.getUser('dodo_processing')?.isPremium === true &&
+      dodoDb.getUser('dodo_processing')?.subscriptionPaymentStatus === 'processing' &&
+      dodoDb.getUser('dodo_processing')?.processingGraceApplied === true &&
+      dodoDb.getUser('dodo_processing')?.subscriptionExpiresAt === '2026-12-09T12:00:10.000Z',
+    'Dodo processing renewal grants temporary grace until 72h after payment creation'
+  );
+  assert(
+    dodoDb.getUser('dodo_missed_webhook')?.isPremium === true &&
+      dodoDb.getUser('dodo_missed_webhook')?.subscriptionPaymentStatus === 'succeeded' &&
+      dodoDb.getUser('dodo_missed_webhook')?.subscriptionExpiresAt === '2027-01-06T12:00:00.000Z',
+    'Dodo succeeded renewal with missed webhook syncs next billing date without revoking'
+  );
+  assert(
+    dodoDb.getUser('dodo_stale_processing')?.isPremium === false &&
+      dodoDb.getUser('dodo_stale_processing')?.subscriptionPaymentStatus === 'expired',
+    'Dodo processing renewal older than 72h is revoked'
+  );
+  assert(
+    dodoDb.getUser('dodo_api_err_recent')?.isPremium === true,
+    'Transient Dodo API error within 72h of expiry skips revocation conservatively'
+  );
+  assert(
+    resolveDodoExpiredAction(
+      {
+        subscriptionStatus: 'active',
+        nextBillingDate: '2027-01-06T12:00:00.000Z',
+        cancelAtNextBillingDate: false,
+        latestPaymentStatus: 'succeeded',
+        latestPaymentCreatedAt: '2026-11-06T12:00:00.000Z',
+      },
+      { subscriptionExpiresAt: '2026-12-06T12:00:00.000Z' },
+      now
+    ).action === 'revoke',
+    'Previous-cycle succeeded payment (>10 days old) does not falsely count as current cycle renewal'
   );
 
   console.log('\n🎉 All Revoke Expired tests passed successfully!');

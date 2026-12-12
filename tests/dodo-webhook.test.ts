@@ -311,6 +311,114 @@ async function runTests() {
     );
   }
 
+  // 6. payment.processing grants 72h grace to existing Pro subscriber, revokes immediately if payment.failed follows, and clears flag on payment.succeeded
+  {
+    const mockDb = new MockFirestore();
+    const t0 = new Date('2026-12-11T08:48:38.000Z');
+    mockDb.seed('users', 'u6', {
+      email: 'u6@example.com',
+      isPremium: true,
+      isSubscribed: true,
+      dodoSubscriptionId: 'sub_6',
+      subscriptionExpiresAt: '2026-12-11T08:48:26.000Z',
+      subscriptionPaymentStatus: 'active',
+    });
+    mockDb.seed('users', 'u6_unpaid', {
+      email: 'u6u@example.com',
+      isPremium: false,
+      isSubscribed: false,
+    });
+
+    await handleDodoWebhookPayload(
+      {
+        type: 'payment.processing',
+        data: {
+          payment_id: 'pay_proc_6',
+          subscription_id: 'sub_6',
+          metadata: { uid: 'u6' },
+        },
+      },
+      { db: mockDb as unknown as firestore.Firestore, now: () => t0 }
+    );
+
+    const afterProcessing = mockDb.getDoc('users', 'u6');
+    assert(
+      afterProcessing?.isPremium === true &&
+        afterProcessing?.subscriptionPaymentStatus === 'processing' &&
+        afterProcessing?.processingGraceApplied === true &&
+        afterProcessing?.subscriptionExpiresAt === '2026-12-14T08:48:38.000Z',
+      'payment.processing grants 72h grace extension to existing renewing subscriber'
+    );
+
+    // Unpaid user does not get Pro access from payment.processing
+    await handleDodoWebhookPayload(
+      {
+        type: 'payment.processing',
+        data: {
+          payment_id: 'pay_proc_unpaid',
+          subscription_id: 'sub_unpaid',
+          metadata: { uid: 'u6_unpaid' },
+        },
+      },
+      { db: mockDb as unknown as firestore.Firestore, now: () => t0 }
+    );
+    assert(
+      mockDb.getDoc('users', 'u6_unpaid')?.isPremium === false,
+      'Unpaid user does not receive Pro access from payment.processing'
+    );
+
+    // payment.failed immediately revokes if processingGraceApplied is true
+    const tFail = new Date('2026-12-11T12:00:00.000Z');
+    await handleDodoWebhookPayload(
+      {
+        type: 'payment.failed',
+        data: {
+          payment_id: 'pay_proc_6',
+          subscription_id: 'sub_6',
+          metadata: { uid: 'u6' },
+        },
+      },
+      { db: mockDb as unknown as firestore.Firestore, now: () => tFail }
+    );
+    const afterGraceFail = mockDb.getDoc('users', 'u6');
+    assert(
+      afterGraceFail?.isPremium === false &&
+        afterGraceFail?.processingGraceApplied === false &&
+        afterGraceFail?.subscriptionPaymentStatus === 'failed',
+      'payment.failed revokes immediately when access was on processing grace'
+    );
+
+    // payment.succeeded clears processingGraceApplied
+    mockDb.seed('users', 'u6_ok', {
+      isPremium: true,
+      isSubscribed: true,
+      dodoSubscriptionId: 'sub_6_ok',
+      subscriptionPaymentStatus: 'processing',
+      processingGraceApplied: true,
+      subscriptionExpiresAt: '2026-12-14T08:48:38.000Z',
+    });
+    const tSuccess = new Date('2026-12-13T02:00:00.000Z');
+    await handleDodoWebhookPayload(
+      {
+        type: 'payment.succeeded',
+        data: {
+          payment_id: 'pay_ok_6',
+          subscription_id: 'sub_6_ok',
+          next_billing_date: '2027-01-11T08:48:26.000Z',
+          metadata: { uid: 'u6_ok' },
+        },
+      },
+      { db: mockDb as unknown as firestore.Firestore, now: () => tSuccess }
+    );
+    const afterSuccess = mockDb.getDoc('users', 'u6_ok');
+    assert(
+      afterSuccess?.isPremium === true &&
+        afterSuccess?.processingGraceApplied === false &&
+        afterSuccess?.subscriptionExpiresAt === '2027-01-11T08:48:26.000Z',
+      'payment.succeeded clears processingGraceApplied and sets next billing date'
+    );
+  }
+
   console.log('\n🎉 All Dodo Webhook tests passed successfully!');
 }
 

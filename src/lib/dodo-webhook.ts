@@ -38,6 +38,9 @@ export interface DodoWebhookDeps {
   now?: () => Date;
 }
 
+const PROCESSING_GRACE_HOURS = 72;
+const PROCESSING_GRACE_MS = PROCESSING_GRACE_HOURS * 60 * 60 * 1000;
+
 const REVOCATION_STATUSES = new Set([
   'failed',
   'expired',
@@ -132,6 +135,7 @@ async function revokeProAccess(
       isSubscribed: false,
       isEmployer: false,
       subscriptionExpiresAt: null,
+      processingGraceApplied: false,
       subscriptionPaymentStatus: paymentStatus,
       updatedAt: now,
       ...extraFields,
@@ -162,6 +166,7 @@ async function grantProAccess(
       paymentGateway: 'dodo',
       subscriptionPaymentStatus: params.paymentStatus,
       subscriptionExpiresAt: params.expiresAt,
+      processingGraceApplied: false,
       ...(params.lastPaymentAt && { lastPaymentAt: params.lastPaymentAt }),
       cancel_at_period_end: false,
       updatedAt: params.now,
@@ -259,7 +264,7 @@ export async function handleDodoWebhookPayload(
           existingUserData?.subscriptionPaymentStatus === 'failed' ||
           existingUserData?.subscriptionPaymentStatus === 'on_hold';
 
-        if (!validExpiry || alreadyFailing) {
+        if (!validExpiry || alreadyFailing || existingUserData?.processingGraceApplied === true) {
           await revokeProAccess(deps.db, uid, pmtStatus, now);
         } else {
           await deps.db.collection('users').doc(uid).set(
@@ -538,7 +543,57 @@ export async function handleDodoWebhookPayload(
       break;
     }
 
-    case 'payment.processing':
+    case 'payment.processing': {
+      const entityId =
+        payloadData.payment_id ||
+        payloadData.subscription_id ||
+        payloadData.checkout_session_id ||
+        `audit_${now.getTime()}`;
+
+      await deps.db
+        .collection('dodo_transactions')
+        .doc(`${entityId}_${payload.type}`)
+        .set(
+          {
+            uid,
+            status: 'processing',
+            eventType: payload.type,
+            createdAt: now,
+          },
+          { merge: true }
+        );
+
+      const isActiveSubscriber =
+        existingUserData?.isPremium === true &&
+        Boolean(payloadData.subscription_id) &&
+        isCurrentDodoSubscription(existingUserData, payloadData.subscription_id) &&
+        !existingUserData?.cancel_at_period_end &&
+        existingUserData?.subscriptionPaymentStatus !== 'failed' &&
+        existingUserData?.subscriptionPaymentStatus !== 'on_hold';
+
+      if (isActiveSubscriber && !existingUserData?.processingGraceApplied) {
+        const graceUntil = new Date(now.getTime() + PROCESSING_GRACE_MS);
+        const existingExpiry = parseExpiryDate(existingUserData?.subscriptionExpiresAt);
+        const needsGraceExtension = !existingExpiry || existingExpiry < graceUntil;
+
+        await deps.db
+          .collection('users')
+          .doc(uid)
+          .set(
+            {
+              subscriptionPaymentStatus: 'processing',
+              ...(needsGraceExtension && {
+                subscriptionExpiresAt: graceUntil.toISOString(),
+                processingGraceApplied: true,
+              }),
+              updatedAt: now,
+            },
+            { merge: true }
+          );
+      }
+      break;
+    }
+
     case 'abandoned_checkout.detected':
     case 'abandoned_checkout.recovered':
     case 'dunning.started':
