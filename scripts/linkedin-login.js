@@ -89,21 +89,29 @@ const AUTH_FILE = path.join(DATA_DIR, 'linkedin-auth.json');
   await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
   await page.waitForTimeout(5000).catch(() => {});
 
-  // Save compact auth state (keeps JSON well under GitHub Actions' 48 KB secret limit)
-  const storageState = await context.storageState();
-  const hasLiAt = (storageState.cookies || []).some(
-    (c) => c.name === 'li_at' && c.domain && c.domain.includes('linkedin.com')
+  // Strip third-party ad-tracker cookies to keep LINKEDIN_AUTH_JSON small and clean for GitHub Secrets
+  const rawState = await context.storageState();
+  const linkedinCookies = (rawState.cookies || []).filter(
+    (c) => c.domain && c.domain.includes('linkedin.com')
   );
-  fs.writeFileSync(AUTH_FILE, JSON.stringify(storageState));
+  const linkedinOrigins = (rawState.origins || []).filter(
+    (o) => o.origin && o.origin.includes('linkedin.com')
+  );
+  const compactState = {
+    cookies: linkedinCookies,
+    origins: linkedinOrigins,
+  };
+  const hasLiAt = linkedinCookies.some((c) => c.name === 'li_at');
+  fs.writeFileSync(AUTH_FILE, JSON.stringify(compactState));
 
   console.log('\n' + '═'.repeat(60));
   if (hasLiAt) {
-    console.log(`✅ Session successfully saved to:\n   ${AUTH_FILE}`);
+    console.log(`✅ Session successfully saved (${linkedinCookies.length} LinkedIn cookies) to:\n   ${AUTH_FILE}`);
   } else {
     console.warn(`⚠️  Saved ${AUTH_FILE}, but no LinkedIn "li_at" cookie was detected!`);
     console.warn('   Make sure you finished signing in before pressing [ENTER].');
   }
-  console.log(`   Size: ${Buffer.byteLength(JSON.stringify(storageState), 'utf8')} bytes`);
+  console.log(`   Size: ${Buffer.byteLength(JSON.stringify(compactState), 'utf8')} bytes`);
   console.log('═'.repeat(60));
   console.log('\n📋 Next Steps:');
   console.log('1. For local company page posting or scraping, you can now run:');
@@ -111,6 +119,7 @@ const AUTH_FILE = path.join(DATA_DIR, 'linkedin-auth.json');
   console.log('   npm run scrape:linkedin');
   console.log('\n2. For GitHub Actions (`post-linkedin.yml` & `scrape-jobs.yml`):');
   console.log('   - Copy the ENTIRE contents of data/linkedin-auth.json into GitHub Secret LINKEDIN_AUTH_JSON');
+  console.log('   - (Tip: base64-encoded JSON works in LINKEDIN_AUTH_JSON, or set LINKEDIN_LI_AT to the li_at cookie value.)');
   console.log('   - Note: GitHub-hosted ubuntu-latest runners use Azure datacenter IPs, which LinkedIn');
   console.log('     may immediately flag and revoke when jumping from your home IP. For reliable CI');
   console.log('     company page posting, configure LINKEDIN_ORG_ID (REST API), LINKEDIN_PROXY_URL,');

@@ -4,7 +4,22 @@ on:
   schedule:
     # Run hourly at an off-peak minute (:23) to avoid top-of-the-hour (:00) GitHub Actions queue drops
     - cron: '23 * * * *'
-  workflow_dispatch: {}  # Manual or external API trigger for exact hourly runs
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run only (generate post without publishing)'
+        required: false
+        default: false
+        type: boolean
+      target:
+        description: 'Posting target: all, personal, or company'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - personal
+          - company
 
 concurrency:
   group: post-linkedin
@@ -33,13 +48,26 @@ jobs:
         run: npm ci
 
       - name: Install Playwright browsers
-        run: npx playwright install --with-deps chromium
+        if: ${{ inputs.dry_run != true && inputs.target != 'personal' }}
+        env:
+          LINKEDIN_AUTH_JSON: ${{ secrets.LINKEDIN_AUTH_JSON }}
+          LINKEDIN_AUTH_DATA: ${{ secrets.LINKEDIN_AUTH_DATA }}
+          LINKEDIN_LI_AT: ${{ secrets.LINKEDIN_LI_AT }}
+        run: |
+          if [ -n "$LINKEDIN_AUTH_JSON" ] || [ -n "$LINKEDIN_AUTH_DATA" ] || [ -n "$LINKEDIN_LI_AT" ]; then
+            npx playwright install --with-deps chromium
+          fi
       
       - name: Run LinkedIn Auto-Poster (Remote Frontend Jobs, Referrals & Employers)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           LINKEDIN_AUTH_JSON: ${{ secrets.LINKEDIN_AUTH_JSON }}
+          LINKEDIN_AUTH_DATA: ${{ secrets.LINKEDIN_AUTH_DATA }}
+          LINKEDIN_LI_AT: ${{ secrets.LINKEDIN_LI_AT }}
+          LINKEDIN_COMPANY_URL: ${{ secrets.LINKEDIN_COMPANY_URL }}
+          LINKEDIN_COMPANY_ORG_IDS: ${{ secrets.LINKEDIN_COMPANY_ORG_IDS }}
           LINKEDIN_PROXY_URL: ${{ secrets.LINKEDIN_PROXY_URL }}
+          LINKEDIN_TARGET: ${{ inputs.target || 'all' }}
           LINKEDIN_ACCESS_TOKEN: ${{ secrets.LINKEDIN_ACCESS_TOKEN }}
           LINKEDIN_PERSON_ID: ${{ secrets.LINKEDIN_PERSON_ID }}
           LINKEDIN_ORG_ID: ${{ secrets.LINKEDIN_ORG_ID }}
@@ -49,7 +77,12 @@ jobs:
           LINKEDIN_ACCESS_TOKEN_3: ${{ secrets.LINKEDIN_ACCESS_TOKEN_3 }}
           LINKEDIN_PERSON_ID_3: ${{ secrets.LINKEDIN_PERSON_ID_3 }}
           LINKEDIN_ORG_ID_3: ${{ secrets.LINKEDIN_ORG_ID_3 }}
-        run: node scripts/post-to-linkedin.js
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            node scripts/post-to-linkedin.js --dry-run
+          else
+            node scripts/post-to-linkedin.js
+          fi
 
       - name: Upload LinkedIn Playwright Debug Screenshots
         if: failure()

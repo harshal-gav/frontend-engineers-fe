@@ -35,7 +35,7 @@ const INCLUDE_ORG_SCOPE = process.argv.includes('--org');
 // Uses "Share on LinkedIn" product (w_member_social) - posts from personal profile
 // Pass --org when "Community Management API" (w_organization_social) is enabled for Company Pages
 const SCOPES = INCLUDE_ORG_SCOPE
-  ? 'openid profile w_member_social w_organization_social'
+  ? 'openid profile w_member_social w_organization_social r_organization_admin'
   : 'openid profile w_member_social';
 
 if (!CLIENT_ID || !CLIENT_SECRET) {
@@ -127,19 +127,47 @@ async function main() {
         console.warn('Could not fetch member ID:', e.message);
       }
 
+      // Fetch administered organization IDs when Community Management API is enabled
+      const orgIds = [];
+      try {
+        const aclRes = await fetch(
+          'https://api.linkedin.com/rest/organizationAcls?q=roleAssignee&role=ADMINISTRATOR&state=APPROVED',
+          {
+            headers: {
+              Authorization: `Bearer ${tokenData.access_token}`,
+              'X-Restli-Protocol-Version': '2.0.0',
+              'LinkedIn-Version': '202608',
+            },
+          }
+        );
+        if (aclRes.ok) {
+          const aclData = await aclRes.json();
+          for (const el of aclData.elements || []) {
+            const match = String(el.organization || '').match(/urn:li:organization:(\d+)/);
+            if (match) orgIds.push(match[1]);
+          }
+        }
+      } catch {}
+
       console.log('\n' + '═'.repeat(60));
       console.log('✅ SUCCESS! Here are your LinkedIn credentials:');
       console.log('═'.repeat(60));
       console.log(`\nAccess Token:\n${tokenData.access_token}\n`);
       console.log(`Member ID (Person URN): ${memberId}`);
+      if (orgIds.length > 0) {
+        console.log(`Administered Company Page Org IDs: ${orgIds.join(',')}`);
+      }
       console.log('═'.repeat(60));
       console.log(`Token type: ${tokenData.token_type}`);
       console.log(`Expires in: ${Math.round(tokenData.expires_in / 86400)} days`);
       
       console.log('\n📋 Next steps:');
       console.log('  1. Go to your GitHub repo → Settings → Secrets → Actions');
-      console.log(`  2. Add secret: LINKEDIN_ACCESS_TOKEN_2 = <your token above>`);
-      console.log(`  3. Add secret: LINKEDIN_PERSON_ID_2 = ${memberId}`);
+      console.log(`  2. Add/update secret: LINKEDIN_ACCESS_TOKEN = <your token above>`);
+      console.log(`  3. Add/update secret: LINKEDIN_PERSON_ID = ${memberId}`);
+      if (orgIds.length > 0) {
+        console.log(`  4. Add/update secret: LINKEDIN_ORG_ID = ${orgIds.join(',')}`);
+      }
       console.log('');
       process.exit(0);
     } catch (err) {

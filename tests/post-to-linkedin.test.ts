@@ -13,7 +13,9 @@ import os from 'os';
 import path from 'path';
 
 const {
+  assertLinkedInAuthenticated,
   buildBrowserUserAgent,
+  buildStorageStateFromLiAt,
   extractTimezoneFromStorageState,
   hydrateLinkedInAuthSession,
   isAuthWallUrl,
@@ -21,6 +23,7 @@ const {
   parseProxyUrl,
   parseStorageState,
   postToCompanyPagesWithPlaywright,
+  resolveCompanyPages,
   sanitizeForLinkedIn,
   // eslint-disable-next-line @typescript-eslint/no-require-imports
 } = require('../scripts/post-to-linkedin');
@@ -74,9 +77,23 @@ async function runTests() {
     const missingHydration = hydrateLinkedInAuthSession({
       authPath: path.join(tmpDir, 'does-not-exist.json'),
       envAuth: '',
+      envLiAt: '',
       isCI: true,
     });
     assert(!missingHydration.valid && missingHydration.source === 'none', 'Missing auth reports source=none and valid=false');
+
+    const liAtHydration = hydrateLinkedInAuthSession({
+      authPath: path.join(tmpDir, 'li-at-auth.json'),
+      envAuth: '',
+      envLiAt: 'AQEDATestLiAtValue',
+      isCI: true,
+    });
+    assert(liAtHydration.valid && liAtHydration.source === 'li_at', 'Hydrates session cleanly from LINKEDIN_LI_AT');
+    const liAtBuilt = buildStorageStateFromLiAt('AQEDATestLiAtValue');
+    assert(liAtBuilt.cookies[0].name === 'li_at' && liAtBuilt.cookies[0].value === 'AQEDATestLiAtValue', 'buildStorageStateFromLiAt builds valid storageState');
+
+    const filteredPages = resolveCompanyPages(new Set(['144480977']));
+    assert(filteredPages.length === 1 && filteredPages[0].orgId === '145381752', 'resolveCompanyPages excludes already REST-published org IDs');
 
     // 3. Auth-wall URL detection & UA consistency
     assert(isAuthWallUrl('https://www.linkedin.com/login/?session_redirect=abc'), 'Detects /login/ auth wall');
@@ -223,6 +240,30 @@ async function runTests() {
         return;
       }
 
+      // Page 4: Simulates LinkedIn "We're signing you in" auto-login redirect on /login before redirecting to admin view
+      if (req.url === '/company/144480977/auto-signin-entry') {
+        res.writeHead(302, { Location: `${baseUrl}/login/?session_redirect=${encodeURIComponent(`${baseUrl}/company/144480977/admin/page-posts/published/`)}` });
+        res.end();
+        return;
+      }
+
+      if (req.url?.startsWith('/login/?session_redirect=' + encodeURIComponent(baseUrl))) {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end(`
+          <html><body>
+            <p>We’re signing you in</p>
+            <p>If you remain on this page, you’ll be signed in.</p>
+            <button>Cancel sign in</button>
+            <script>
+              setTimeout(() => {
+                location.replace(${JSON.stringify(`${baseUrl}/company/144480977/admin/page-posts/published/`)});
+              }, 1600);
+            </script>
+          </body></html>
+        `);
+        return;
+      }
+
       if (req.url?.startsWith('/login')) {
         res.writeHead(200, { 'Content-Type': 'text/html' });
         res.end('<html><body><form action="/login"><input id="username" /></form></body></html>');
@@ -297,6 +338,28 @@ async function runTests() {
 
       assert(authWallResult.successCount === 0 && authWallResult.authFailed === true, 'Auth wall redirect marks authFailed=true and successCount=0');
       assert(fs.existsSync(path.join(mockDebugDir, 'company-999-auth-wall.png')), 'Captures failure debug screenshot on auth wall');
+
+      // Test auto-signin wait ("We're signing you in" -> redirects after 1.6s -> posts cleanly)
+      const autoSignInResult = await postToCompanyPagesWithPlaywright(
+        'FrontendEngineers.com puts remote frontend jobs in one place!',
+        [
+          {
+            name: 'Auto Sign-In Org',
+            orgId: '144480977',
+            adminUrl: `${baseUrl}/company/144480977/auto-signin-entry`,
+          },
+        ],
+        {
+          authPath: mockAuthFile,
+          envAuth: '',
+          headless: true,
+          skipFeedWarmup: true,
+          skipInterPageDelay: true,
+          debugDir: mockDebugDir,
+        }
+      );
+      assert(autoSignInResult.successCount === 1, 'Waits through LinkedIn "We’re signing you in" auto-redirect before posting');
+      void assertLinkedInAuthenticated;
     } finally {
       server.close();
     }
