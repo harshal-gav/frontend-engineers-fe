@@ -2,9 +2,13 @@ name: Post to LinkedIn (Remote Frontend Jobs, Referrals & Employer Hiring)
 
 on:
   schedule:
-    # Run every hour
-    - cron: '0 * * * *'
-  workflow_dispatch: {}  # Manual trigger for testing
+    # Run hourly at an off-peak minute (:23) to avoid top-of-the-hour (:00) GitHub Actions queue drops
+    - cron: '23 * * * *'
+  workflow_dispatch: {}  # Manual or external API trigger for exact hourly runs
+
+concurrency:
+  group: post-linkedin
+  cancel-in-progress: false
 
 jobs:
   post-to-linkedin:
