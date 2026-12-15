@@ -14,8 +14,11 @@ import path from 'path';
 
 const {
   buildBrowserUserAgent,
+  extractTimezoneFromStorageState,
   hydrateLinkedInAuthSession,
   isAuthWallUrl,
+  parseOrgIds,
+  parseProxyUrl,
   parseStorageState,
   postToCompanyPagesWithPlaywright,
   sanitizeForLinkedIn,
@@ -86,6 +89,21 @@ async function runTests() {
 
     // 4. Sanitize preserves copy without LinkedIn-truncated chars
     assert(sanitizeForLinkedIn('**Hello** (world) [test](https://x.com)') === 'Hello world test - https://x.com', 'Sanitizes markdown and parentheses cleanly');
+
+    // 4b. Multi-org IDs, proxy URL parsing, and timezone cookie extraction
+    const orgList = parseOrgIds('144480977, 145381752, 144480977');
+    assert(orgList.length === 2 && orgList[0] === '144480977' && orgList[1] === '145381752', 'parseOrgIds parses and deduplicates comma-separated org IDs');
+
+    const proxy = parseProxyUrl('http://user%40name:pass%21@proxy.example.com:8080');
+    assert(proxy?.server === 'http://proxy.example.com:8080' && proxy.username === 'user@name' && proxy.password === 'pass!', 'parseProxyUrl extracts server and decoded credentials');
+    assert(parseProxyUrl('') === undefined, 'parseProxyUrl returns undefined when unset');
+
+    const tzAuthPath = path.join(tmpDir, 'tz-auth.json');
+    fs.writeFileSync(tzAuthPath, JSON.stringify({
+      cookies: [{ name: 'timezone', value: 'Asia/Calcutta', domain: '.www.linkedin.com', path: '/' }],
+      origins: [],
+    }));
+    assert(extractTimezoneFromStorageState(tzAuthPath) === 'Asia/Calcutta', 'extractTimezoneFromStorageState extracts valid IANA timezone from cookie');
 
     // 5. Playwright integration test against local mock LinkedIn company pages
     const submittedPosts: Array<{ orgId: string; text: string }> = [];

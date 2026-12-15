@@ -31,9 +31,12 @@ const CLIENT_ID = process.env.LINKEDIN_CLIENT_ID;
 const CLIENT_SECRET = process.env.LINKEDIN_CLIENT_SECRET;
 // Use the exact redirect URI registered in the app
 const REDIRECT_URI = 'https://www.frontendengineers.com/api/linkedin/callback';
+const INCLUDE_ORG_SCOPE = process.argv.includes('--org');
 // Uses "Share on LinkedIn" product (w_member_social) - posts from personal profile
-// openid + profile needed to fetch your member URN
-const SCOPES = 'openid profile w_member_social';
+// Pass --org when "Community Management API" (w_organization_social) is enabled for Company Pages
+const SCOPES = INCLUDE_ORG_SCOPE
+  ? 'openid profile w_member_social w_organization_social'
+  : 'openid profile w_member_social';
 
 if (!CLIENT_ID || !CLIENT_SECRET) {
   console.error('\n❌ Missing LINKEDIN_CLIENT_ID or LINKEDIN_CLIENT_SECRET in .env');

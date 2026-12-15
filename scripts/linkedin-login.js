@@ -85,8 +85,9 @@ const AUTH_FILE = path.join(DATA_DIR, 'linkedin-auth.json');
     })
   ]);
 
-  // Give the browser 3 seconds to fully set all persistent session cookies
-  await page.waitForTimeout(3000).catch(() => {});
+  // Wait for feed requests and anti-bot/session cookies (li_at, bscookie, lidc, li.protechts.net) to settle
+  await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
+  await page.waitForTimeout(5000).catch(() => {});
 
   // Save compact auth state (keeps JSON well under GitHub Actions' 48 KB secret limit)
   const storageState = await context.storageState();
@@ -108,10 +109,12 @@ const AUTH_FILE = path.join(DATA_DIR, 'linkedin-auth.json');
   console.log('1. For local company page posting or scraping, you can now run:');
   console.log('   npm run linkedin:post:company');
   console.log('   npm run scrape:linkedin');
-  console.log('\n2. For automated GitHub Actions workflows (post-linkedin.yml & scrape-jobs.yml):');
-  console.log('   - Copy the ENTIRE contents of data/linkedin-auth.json');
-  console.log('   - Go to your GitHub repo → Settings → Secrets and variables → Actions');
-  console.log('   - Add or update the Repository secret: LINKEDIN_AUTH_JSON');
+  console.log('\n2. For GitHub Actions (`post-linkedin.yml` & `scrape-jobs.yml`):');
+  console.log('   - Copy the ENTIRE contents of data/linkedin-auth.json into GitHub Secret LINKEDIN_AUTH_JSON');
+  console.log('   - Note: GitHub-hosted ubuntu-latest runners use Azure datacenter IPs, which LinkedIn');
+  console.log('     may immediately flag and revoke when jumping from your home IP. For reliable CI');
+  console.log('     company page posting, configure LINKEDIN_ORG_ID (REST API), LINKEDIN_PROXY_URL,');
+  console.log('     or run the workflow on a self-hosted runner.');
   console.log('═'.repeat(60) + '\n');
 
   await browser.close();

@@ -569,6 +569,9 @@ function isAuthWallUrl(url) {
 }
 
 function buildBrowserUserAgent(chromiumVersion, platform = process.platform) {
+  if (process.env.LINKEDIN_USER_AGENT) {
+    return process.env.LINKEDIN_USER_AGENT.trim();
+  }
   const major = String(chromiumVersion || '131').split('.')[0] || '131';
   if (platform === 'linux') {
     return `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
@@ -577,6 +580,61 @@ function buildBrowserUserAgent(chromiumVersion, platform = process.platform) {
     return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
   }
   return `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
+}
+
+function parseOrgIds(rawOrgId) {
+  if (!rawOrgId || typeof rawOrgId !== 'string') return [];
+  return Array.from(
+    new Set(
+      rawOrgId
+        .split(/[,\s]+/)
+        .map((id) => id.trim())
+        .filter(Boolean)
+    )
+  );
+}
+
+function parseProxyUrl(rawProxyUrl) {
+  if (!rawProxyUrl || typeof rawProxyUrl !== 'string' || !rawProxyUrl.trim()) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(rawProxyUrl.trim());
+    const proxy = { server: `${parsed.protocol}//${parsed.host}` };
+    if (parsed.username) proxy.username = decodeURIComponent(parsed.username);
+    if (parsed.password) proxy.password = decodeURIComponent(parsed.password);
+    return proxy;
+  } catch (err) {
+    console.warn(`⚠️ Ignoring invalid LINKEDIN_PROXY_URL: ${err.message}`);
+    return undefined;
+  }
+}
+
+function extractTimezoneFromStorageState(authFile) {
+  const envTz = process.env.LINKEDIN_TIMEZONE;
+  const candidates = [];
+  if (envTz && envTz.trim()) {
+    candidates.push(envTz.trim());
+  }
+  try {
+    const state = JSON.parse(fs.readFileSync(authFile, 'utf8'));
+    const tzCookie = (state.cookies || []).find((c) => c && c.name === 'timezone' && c.value);
+    if (tzCookie) {
+      candidates.push(decodeURIComponent(String(tzCookie.value).trim()));
+    }
+  } catch {
+    // ignore unreadable auth file
+  }
+
+  for (const tz of candidates) {
+    try {
+      Intl.DateTimeFormat(undefined, { timeZone: tz });
+      return tz;
+    } catch {
+      // ignore invalid IANA timezone name
+    }
+  }
+  return undefined;
 }
 
 async function saveDebugScreenshot(page, fileName, debugDir = DEBUG_DIR) {
@@ -811,9 +869,15 @@ async function postToCompanyPagesWithPlaywright(postText, pages = COMPANY_PAGES,
 
   console.log(`🖥️  Browser mode: ${isHeadless ? 'HEADLESS' : 'HEADED (visible window)'}`);
 
+  const proxyConfig = parseProxyUrl(options.proxyUrl !== undefined ? options.proxyUrl : process.env.LINKEDIN_PROXY_URL);
+  if (proxyConfig) {
+    console.log(`🌐 Using Playwright proxy: ${proxyConfig.server}`);
+  }
+
   const browser = await chromium.launch({
     headless: isHeadless,
     slowMo: isHeadless ? 30 : 100,
+    ...(proxyConfig ? { proxy: proxyConfig } : {}),
     args: [
       '--disable-blink-features=AutomationControlled',
       ...(isHeadless
@@ -827,10 +891,12 @@ async function postToCompanyPagesWithPlaywright(postText, pages = COMPANY_PAGES,
 
   try {
     const userAgent = buildBrowserUserAgent(browser.version());
+    const timezoneId = extractTimezoneFromStorageState(authFile);
     const context = await browser.newContext({
       storageState: authFile,
       viewport: isHeadless ? { width: 1440, height: 900 } : null,
       locale: 'en-US',
+      ...(timezoneId ? { timezoneId } : {}),
       userAgent,
     });
     await context.addInitScript(() => {
@@ -1012,7 +1078,9 @@ async function runSinglePostingCycle() {
     if (!COMPANY_PAGES_ONLY && LINKEDIN_ACCESS_TOKEN && (LINKEDIN_PERSON_ID || LINKEDIN_ORG_ID)) {
       console.log('   🔹 LinkedIn REST API targets:');
       if (LINKEDIN_PERSON_ID) console.log(`      - Personal Profile (urn:li:person:${LINKEDIN_PERSON_ID})`);
-      if (LINKEDIN_ORG_ID) console.log(`      - Organization (urn:li:organization:${LINKEDIN_ORG_ID})`);
+      for (const orgId of parseOrgIds(LINKEDIN_ORG_ID)) {
+        console.log(`      - Organization (urn:li:organization:${orgId})`);
+      }
     }
     if (!SKIP_COMPANY_PAGES) {
       const sessionStatus = hydrateLinkedInAuthSession();
@@ -1034,7 +1102,7 @@ async function runSinglePostingCycle() {
       accounts.push({
         token: LINKEDIN_ACCESS_TOKEN,
         personId: LINKEDIN_PERSON_ID,
-        orgId: LINKEDIN_ORG_ID,
+        orgIds: parseOrgIds(LINKEDIN_ORG_ID),
         name: 'Primary Account'
       });
     }
@@ -1043,12 +1111,12 @@ async function runSinglePostingCycle() {
     let idx = 2;
     while (process.env[`LINKEDIN_ACCESS_TOKEN_${idx}`]) {
       const pId = process.env[`LINKEDIN_PERSON_ID_${idx}`];
-      const oId = process.env[`LINKEDIN_ORG_ID_${idx}`];
-      if (pId || oId) {
+      const oIds = parseOrgIds(process.env[`LINKEDIN_ORG_ID_${idx}`]);
+      if (pId || oIds.length > 0) {
         accounts.push({
           token: process.env[`LINKEDIN_ACCESS_TOKEN_${idx}`],
           personId: pId,
-          orgId: oId,
+          orgIds: oIds,
           name: `Account ${idx}`
         });
       }
@@ -1066,7 +1134,9 @@ async function runSinglePostingCycle() {
         // Target URNs for this account
         const targets = [];
         if (acc.personId) targets.push({ type: 'Personal Profile', urn: `urn:li:person:${acc.personId}` });
-        if (acc.orgId) targets.push({ type: 'Company Page', urn: `urn:li:organization:${acc.orgId}`, orgId: acc.orgId });
+        for (const orgId of acc.orgIds) {
+          targets.push({ type: 'Company Page', urn: `urn:li:organization:${orgId}`, orgId });
+        }
 
         for (let i = 0; i < targets.length; i++) {
           const target = targets[i];
@@ -1162,8 +1232,11 @@ module.exports = {
   COMPANY_PAGES,
   buildBrowserUserAgent,
   enforceAllowedLinks,
+  extractTimezoneFromStorageState,
   hydrateLinkedInAuthSession,
   isAuthWallUrl,
+  parseOrgIds,
+  parseProxyUrl,
   parseStorageState,
   postToCompanyPagesWithPlaywright,
   sanitizeForLinkedIn,
