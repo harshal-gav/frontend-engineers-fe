@@ -30,13 +30,24 @@ const AUTH_FILE = path.join(DATA_DIR, 'linkedin-auth.json');
   const browser = await chromium.launch({
     headless: false,
     slowMo: 100,
-    args: ['--start-maximized'],
+    args: ['--start-maximized', '--disable-blink-features=AutomationControlled'],
   });
+
+  const majorVersion = String(browser.version() || '131').split('.')[0] || '131';
+  const userAgent =
+    process.platform === 'linux'
+      ? `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${majorVersion}.0.0.0 Safari/537.36`
+      : process.platform === 'win32'
+        ? `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${majorVersion}.0.0.0 Safari/537.36`
+        : `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${majorVersion}.0.0.0 Safari/537.36`;
 
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
-    userAgent:
-      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+    locale: 'en-US',
+    userAgent,
+  });
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
   });
 
   const page = await context.newPage();
@@ -77,16 +88,27 @@ const AUTH_FILE = path.join(DATA_DIR, 'linkedin-auth.json');
   // Give the browser 3 seconds to fully set all persistent session cookies
   await page.waitForTimeout(3000).catch(() => {});
 
-  // Save auth state
-  await context.storageState({ path: AUTH_FILE });
+  // Save compact auth state (keeps JSON well under GitHub Actions' 48 KB secret limit)
+  const storageState = await context.storageState();
+  const hasLiAt = (storageState.cookies || []).some(
+    (c) => c.name === 'li_at' && c.domain && c.domain.includes('linkedin.com')
+  );
+  fs.writeFileSync(AUTH_FILE, JSON.stringify(storageState));
 
   console.log('\n' + '═'.repeat(60));
-  console.log(`✅ Session successfully saved to:\n   ${AUTH_FILE}`);
+  if (hasLiAt) {
+    console.log(`✅ Session successfully saved to:\n   ${AUTH_FILE}`);
+  } else {
+    console.warn(`⚠️  Saved ${AUTH_FILE}, but no LinkedIn "li_at" cookie was detected!`);
+    console.warn('   Make sure you finished signing in before pressing [ENTER].');
+  }
+  console.log(`   Size: ${Buffer.byteLength(JSON.stringify(storageState), 'utf8')} bytes`);
   console.log('═'.repeat(60));
   console.log('\n📋 Next Steps:');
-  console.log('1. For local scraping, you can now run:');
+  console.log('1. For local company page posting or scraping, you can now run:');
+  console.log('   npm run linkedin:post:company');
   console.log('   npm run scrape:linkedin');
-  console.log('\n2. For automated scraping on GitHub Actions:');
+  console.log('\n2. For automated GitHub Actions workflows (post-linkedin.yml & scrape-jobs.yml):');
   console.log('   - Copy the ENTIRE contents of data/linkedin-auth.json');
   console.log('   - Go to your GitHub repo → Settings → Secrets and variables → Actions');
   console.log('   - Add or update the Repository secret: LINKEDIN_AUTH_JSON');

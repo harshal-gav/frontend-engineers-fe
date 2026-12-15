@@ -44,3 +44,6 @@ next-env.d.ts
 # auth sessions
 linkedin-auth.json
 data/linkedin-auth.json
+
+# playwright debug artifacts
+playwright-debug/

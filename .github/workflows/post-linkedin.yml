@@ -9,6 +9,7 @@ on:
 jobs:
   post-to-linkedin:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     
@@ -44,3 +45,12 @@ jobs:
           LINKEDIN_PERSON_ID_3: ${{ secrets.LINKEDIN_PERSON_ID_3 }}
           LINKEDIN_ORG_ID_3: ${{ secrets.LINKEDIN_ORG_ID_3 }}
         run: node scripts/post-to-linkedin.js
+
+      - name: Upload LinkedIn Playwright Debug Screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linkedin-debug-screenshots
+          path: playwright-debug/
+          if-no-files-found: ignore
+          retention-days: 7
