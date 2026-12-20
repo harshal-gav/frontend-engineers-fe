@@ -13,18 +13,29 @@ import os from 'os';
 import path from 'path';
 
 const {
+  CREATIVE_THEMES,
+  HOOK_STYLES,
+  VOICE_STYLES,
   assertLinkedInAuthenticated,
   buildBrowserUserAgent,
+  buildPrompt,
   buildStorageStateFromLiAt,
+  cleanRoleTextForPost,
+  enforceAllowedLinks,
   extractTimezoneFromStorageState,
   hydrateLinkedInAuthSession,
+  isAllowedFrontendEngineersUrl,
   isAuthWallUrl,
+  loadMarketSnapshot,
+  loadRecentHistory,
   parseOrgIds,
   parseProxyUrl,
   parseStorageState,
+  pickVarietyConfig,
   postToCompanyPagesWithPlaywright,
   resolveCompanyPages,
   sanitizeForLinkedIn,
+  saveRecentHistory,
   // eslint-disable-next-line @typescript-eslint/no-require-imports
 } = require('../scripts/post-to-linkedin');
 
@@ -106,6 +117,77 @@ async function runTests() {
 
     // 4. Sanitize preserves copy without LinkedIn-truncated chars
     assert(sanitizeForLinkedIn('**Hello** (world) [test](https://x.com)') === 'Hello world test - https://x.com', 'Sanitizes markdown and parentheses cleanly');
+
+    // 4a. Prompt variety, live market snapshot, and link/formatting enforcement
+    assert(CREATIVE_THEMES.length >= 10, `Has ${CREATIVE_THEMES.length} distinct LinkedIn creative themes`);
+    assert(HOOK_STYLES.length >= 6 && VOICE_STYLES.length >= 6, 'Has >= 6 hook styles and >= 6 voice styles for variety');
+
+    const snapshot = loadMarketSnapshot();
+    assert(snapshot.totalJobs > 0 && snapshot.totalCompanies > 0, 'loadMarketSnapshot loads active job and company counts');
+    assert(snapshot.sampleRoles.length > 0 && snapshot.sampleRoles.every((r: { title: string; company: string }) => !/[()]/.test(r.title) && !/unknown company/i.test(r.company)), 'loadMarketSnapshot produces clean, parens-free sample roles without placeholder companies');
+    assert(snapshot.stackCounts.every((s: { name: string }) => s.name !== 'Accessibility'), 'loadMarketSnapshot focuses stackCounts on primary frontend frameworks/languages');
+    assert(cleanRoleTextForPost('Senior React Engineer (Next.js) [FNG]') === 'Senior React Engineer - Next.js', 'cleanRoleTextForPost normalizes parens and brackets');
+
+    const fallbackSnapshot = loadMarketSnapshot(path.join(tmpDir, 'missing-jobs.json'));
+    assert(fallbackSnapshot.totalJobs >= 1000 && fallbackSnapshot.sampleRoles.length > 0, 'loadMarketSnapshot provides safe fallback when jobs file is missing');
+
+    const recent = CREATIVE_THEMES.slice(0, 9).map((t: { id: string }, idx: number) => ({
+      themeId: t.id,
+      hookName: HOOK_STYLES[idx % HOOK_STYLES.length].name,
+      hookLine: `Old hook ${idx}`,
+    }));
+    const picked = pickVarietyConfig(recent);
+    assert(picked.theme.id === CREATIVE_THEMES[9].id, 'pickVarietyConfig avoids recently used themes');
+
+    const ciHour0 = pickVarietyConfig([], { isCI: true, nowMs: 0 });
+    const ciHour1 = pickVarietyConfig([], { isCI: true, nowMs: 3600 * 1000 });
+    assert(ciHour0.theme.id !== ciHour1.theme.id, 'CI hourly rotation picks distinct themes in consecutive hours');
+
+    const tmpHistoryPath = path.join(tmpDir, 'history.json');
+    saveRecentHistory([{ themeId: CREATIVE_THEMES[0].id, hookName: HOOK_STYLES[0].name, hookLine: 'Saved hook' }], tmpHistoryPath);
+    const loadedHistory = loadRecentHistory(tmpHistoryPath);
+    assert(loadedHistory.length === 1 && loadedHistory[0].hookLine === 'Saved hook', 'saveRecentHistory and loadRecentHistory round-trip recent history');
+
+    const promptA = buildPrompt(CREATIVE_THEMES[0], true, 111111, { marketSnapshot: snapshot, hookStyle: HOOK_STYLES[0] });
+    const promptB = buildPrompt(CREATIVE_THEMES[3], true, 222222, {
+      marketSnapshot: snapshot,
+      hookStyle: HOOK_STYLES[1],
+      recentHistory: [{ themeId: CREATIVE_THEMES[0].id, hookName: HOOK_STYLES[0].name, hookLine: 'Unique previous hook line' }],
+    });
+    assert(promptA !== promptB, 'buildPrompt produces distinct briefs across themes');
+    assert(promptA.includes(snapshot.totalJobs.toLocaleString('en-US')) && promptA.includes('https://www.frontendengineers.com'), 'buildPrompt injects live job counts and destination link');
+    assert(promptB.includes('https://www.frontendengineers.com/referrals') && promptB.includes('Unique previous hook line'), 'buildPrompt supports referrals URL and anti-repetition hook memory');
+
+    assert(isAllowedFrontendEngineersUrl('https://www.frontendengineers.com/pricing'), 'Allows official pricing URL');
+    assert(!isAllowedFrontendEngineersUrl('https://evil-spam.example.com'), 'Rejects third-party URLs');
+
+    const rawPost = [
+      '72% of remote frontend roles right now ask for TypeScript. https://www.frontendengineers.com',
+      'Yet most devs still burn hours on Easy Apply.',
+      '',
+      'Here is what changed:',
+      '• Direct company career links',
+      '• Employee referrals',
+      'Check third-party spam https://spam.example.com/bad',
+      '',
+      'Which stack are you targeting?',
+      'Unlock Pro for $9/mo here:',
+      'https://www.frontendengineers.com/pricing #ReactJS #TypeScript #RemoteJobs #FrontendDeveloper #NextJS #ExtraTag',
+    ].join('\n');
+    const enforced = enforceAllowedLinks(rawPost, { targetUrl: 'https://www.frontendengineers.com/pricing' });
+    const enforcedLines = enforced.split('\n');
+    assert(enforcedLines[0].startsWith('72% of remote frontend roles right now ask for TypeScript.') && !enforcedLines[0].includes('https://'), 'enforceAllowedLinks preserves custom Line-1 hook and strips top-fold URL');
+    assert(!enforced.includes('spam.example.com'), 'enforceAllowedLinks strips unauthorized external URLs');
+    assert(enforced.includes('https://www.frontendengineers.com/pricing'), 'enforceAllowedLinks keeps allowed FrontendEngineers.com URL');
+    assert(enforced.includes('• Direct company career links\n• Employee referrals'), 'enforceAllowedLinks preserves single-line bullet spacing');
+    const finalTags = enforcedLines[enforcedLines.length - 1].split(' ');
+    assert(finalTags.length >= 3 && finalTags.length <= 5, `enforceAllowedLinks keeps 3-5 hashtags cleanly at bottom (got ${finalTags.length})`);
+
+    const missingLinkPost = enforceAllowedLinks('Why applying in the first 72 hours changes your callback rate.\n\nMost devs apply too late.', {
+      targetUrl: 'https://www.frontendengineers.com/pricing',
+      ctaLine: 'Unlock direct links with Pro:',
+    });
+    assert(missingLinkPost.includes('Unlock direct links with Pro:\nhttps://www.frontendengineers.com/pricing'), 'enforceAllowedLinks appends varied CTA + targetUrl when missing');
 
     // 4b. Multi-org IDs, proxy URL parsing, and timezone cookie extraction
     const orgList = parseOrgIds('144480977, 145381752, 144480977');
