@@ -1,9 +1,10 @@
 name: Post to LinkedIn (Remote Frontend Jobs, Referrals & Employer Hiring)
 
 on:
-  schedule:
-    # Run hourly at an off-peak minute (:23) to avoid top-of-the-hour (:00) GitHub Actions queue drops
-    - cron: '23 * * * *'
+  # Disabled - LinkedIn auto-posting workflow is currently paused
+  # schedule:
+  #   # Run hourly at an off-peak minute (:23) to avoid top-of-the-hour (:00) GitHub Actions queue drops
+  #   - cron: '23 * * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -27,6 +28,8 @@ concurrency:
 
 jobs:
   post-to-linkedin:
+    # Disabled - skip all scheduled and dispatched runs
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
