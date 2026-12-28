@@ -1,15 +1,15 @@
-name: Scrape Remote Jobs (Remote APIs & LinkedIn)
+name: Scrape Remote Jobs (Public Job APIs & LinkedIn Public API)
 
 on:
-  # Disabled - automated schedule disabled due to GitHub Actions usage limits
-  # schedule:
-  #   # Run once a day at 00:00 UTC
-  #   - cron: '0 0 * * *'
+  schedule:
+    # Run once a day at 06:00 UTC (before 09:00 UTC daily job alerts)
+    - cron: '0 6 * * *'
   workflow_dispatch: {}  # Manual trigger to run it whenever you want
 
 jobs:
   scrape-and-commit:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     permissions:
       contents: write
     
@@ -27,15 +27,12 @@ jobs:
       
       - name: Install dependencies
         run: npm ci
-
-      - name: Install Playwright browsers
-        run: npx playwright install --with-deps chromium
       
-      - name: Run Scraper Pipeline (Remote APIs + LinkedIn)
+      - name: Run Scraper Pipeline (Public Job APIs + LinkedIn Public API)
         env:
-          LINKEDIN_AUTH_DATA: ${{ secrets.LINKEDIN_AUTH_JSON }}
           MAX_PAGES: "3"
-          HEADED: "false"
+          MAX_COUNTRIES: "12"
+          MAX_RUNTIME_MINUTES: "15"
         run: node scripts/scrape-all-jobs.js
 
       - name: Enrich New Jobs with Regex
