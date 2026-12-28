@@ -3,6 +3,7 @@
 import React, { useEffect, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { trackEvent } from "@/lib/analytics";
+import { useLocalPrice } from "@/context/CurrencyContext";
 
 export type UpgradeContext = "search" | "filters" | "details" | "apply" | "alerts" | "save" | "referrals";
 
@@ -16,6 +17,7 @@ const emptySubscribe = () => () => {};
 
 export default function UpgradeModal({ isOpen, onClose, context }: UpgradeModalProps) {
   const router = useRouter();
+  const localPrice = useLocalPrice();
   const isMounted = useSyncExternalStore(
     emptySubscribe,
     () => true,
@@ -129,7 +131,7 @@ export default function UpgradeModal({ isOpen, onClose, context }: UpgradeModalP
               </li>
               <li className="flex items-start gap-2">
                 <svg className="w-5 h-5 text-green-500 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"></path></svg>
-                <span>100% remote. 100% frontend. Updated every 24 hours.</span>
+                <span>Remote-first frontend roles. Updated every 24 hours.</span>
               </li>
               <li className="flex items-start gap-2">
                 <svg className="w-5 h-5 text-green-500 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"></path></svg>
@@ -145,11 +147,11 @@ export default function UpgradeModal({ isOpen, onClose, context }: UpgradeModalP
             }}
             className="w-full bg-[#d97706] hover:bg-[#b45309] text-white px-6 py-3.5 rounded-full font-bold shadow-lg shadow-orange-500/20 transition-all flex items-center justify-center gap-2"
           >
-            ⭐ Unlock Jobs & Referrals - $9/mo
+            ⭐ Unlock Jobs & Referrals - $9/mo{localPrice ? ` (~${localPrice.formatted})` : ""}
           </button>
           
           <p className="mt-4 text-xs text-gray-500">
-            Cancel anytime. No commitments.
+            {localPrice ? `Approx. ${localPrice.formatted}/mo (${localPrice.currency} est.) • ` : ""}Cancel anytime. No commitments.
           </p>
         </div>
       </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useAuth } from "@/context/AuthContext";
+import { useLocalPrice } from "@/context/CurrencyContext";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
@@ -27,6 +28,7 @@ interface UserPreferences {
 
 export default function DashboardPage() {
   const { user, loading, isSubscribed, cancelAtPeriodEnd, subscriptionExpiresAt } = useAuth();
+  const localPrice = useLocalPrice();
   const router = useRouter();
   
   const [prefs, setPrefs] = useState<UserPreferences | null>(null);
@@ -213,8 +215,13 @@ export default function DashboardPage() {
                   <p className="font-bold mb-1">Free Plan</p>
                   <p className="text-sm text-gray-600 mb-3">Unlock jobs & community employee referrals.</p>
                   <Link href="/pricing" className="block text-center w-full bg-[#d97706] hover:bg-[#b45309] text-white px-4 py-2 rounded-lg font-bold transition-colors text-sm">
-                    Upgrade - $9/mo
+                    Upgrade - $9/mo{localPrice ? ` (~${localPrice.formatted})` : ""}
                   </Link>
+                  {localPrice && (
+                    <p className="text-[11px] text-gray-500 text-center mt-1.5">
+                      Approx. {localPrice.formatted}/mo ({localPrice.currency} est.)
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -302,8 +309,13 @@ export default function DashboardPage() {
               <span className="flex items-center gap-1.5"><span className="text-green-500 font-bold">✓</span> 1-Click apply directly to ATS</span>
             </div>
             <Link href="/pricing" className="bg-[#d97706] hover:bg-[#b45309] text-white px-8 py-3 rounded-full font-bold shadow-lg shadow-orange-500/20 transition-all text-sm">
-              Unlock Saved Jobs - $9/month
+              Unlock Saved Jobs - $9/month{localPrice ? ` (~${localPrice.formatted})` : ""}
             </Link>
+            {localPrice && (
+              <p className="text-xs text-gray-500 mt-2">
+                Approx. {localPrice.formatted}/mo estimated in {localPrice.currency}
+              </p>
+            )}
           </div>
         ) : savedJobs.length === 0 ? (
           <div className="text-center py-12 px-4 bg-white rounded-2xl border border-dashed border-gray-300">

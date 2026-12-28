@@ -134,15 +134,27 @@ function runTests() {
     "normalizeTitle strips reference codes"
   );
 
-  // Test 2: filterActiveJobs preserves all valid jobs while excluding incomplete records
-  const activeJobs = filterActiveJobs(mockJobs);
+  // Test 2: filterActiveJobs excludes dead, incomplete, Unknown Company, and company===title jobs
+  const activeJobs = filterActiveJobs([
+    ...mockJobs,
+    makeJob({ id: "job-unknown", title: "Frontend Developer", company: makeCompany("u1", "Unknown Company") }),
+    makeJob({ id: "job-same-title", title: "Web Developer", company: makeCompany("s1", "Web Developer") }),
+  ]);
 
   assert(
     !activeJobs.some((j) => !j.title || !j.applyUrl),
     "filterActiveJobs excludes incomplete/unpublished jobs"
   );
+  assert(
+    !activeJobs.some((j) => j.isDead),
+    "filterActiveJobs excludes dead jobs"
+  );
+  assert(
+    !activeJobs.some((j) => j.id === "job-unknown" || j.id === "job-same-title"),
+    "filterActiveJobs excludes Unknown Company and company===title rows"
+  );
 
-  // Test 3: Deduplication helper excludes duplicate URLs and duplicate (title, company, country)
+  // Test 3: Deduplication helper excludes duplicate URLs and collapses multi-country duplicate titles
   const deduped = deduplicateJobs(activeJobs);
 
   assert(
@@ -152,21 +164,17 @@ function runTests() {
 
   assert(
     !deduped.some((j) => j.id === "job-1-title-dup"),
-    "deduplicateJobs excludes normalized (title, company, country) duplicates"
+    "deduplicateJobs excludes normalized (title, company) duplicates"
   );
 
-  // Test 4: Legitimate unique jobs are preserved
+  // Test 4: Legitimate unique jobs are preserved, while job-3 (newer) supersedes job-1 across countries
   assert(
-    deduped.some((j) => j.id === "job-1"),
-    "Preserves original job-1"
+    deduped.some((j) => j.id === "job-3") && !deduped.some((j) => j.id === "job-1"),
+    "Collapses same company + normalized title across countries, keeping the newest record"
   );
   assert(
     deduped.some((j) => j.id === "job-2"),
     "Preserves different job at same company"
-  );
-  assert(
-    deduped.some((j) => j.id === "job-3"),
-    "Preserves same title in different country"
   );
 
   console.log("\n🎉 All Job Count & Deduplication tests passed successfully!");

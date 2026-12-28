@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useAuth } from "@/context/AuthContext";
+import { useLocalPrice } from "@/context/CurrencyContext";
 import { trackEvent } from "@/lib/analytics";
 
 // ─── Types ───────────────────────────────────────────────
@@ -694,6 +695,7 @@ function SuccessToast({ onClose }: { onClose: () => void }) {
 
 export default function ReferralsPage() {
   const { user, loading: authLoading, isSubscribed } = useAuth();
+  const localPrice = useLocalPrice();
   const [referrals, setReferrals] = useState<Referral[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -1165,16 +1167,16 @@ export default function ReferralsPage() {
                   </p>
                   <p className="text-sm text-gray-600 mb-6 max-w-md mx-auto">
                     Pro members get full access to every referral link, direct
-                    contacts, and all job portal features for just $9/month.
+                    contacts, and all job portal features for just $9/month{localPrice ? ` (approx. ${localPrice.formatted}/mo)` : ""}.
                   </p>
                   <Link
                     href="/pricing"
                     className="inline-flex items-center gap-2 bg-[#d97706] hover:bg-[#b45309] text-white px-8 py-3.5 rounded-full font-bold shadow-lg shadow-orange-500/20 transition-all"
                   >
-                    Upgrade to Pro - $9/mo
+                    Upgrade to Pro - $9/mo{localPrice ? ` (~${localPrice.formatted})` : ""}
                   </Link>
                   <p className="mt-3 text-xs text-gray-400">
-                    Cancel anytime. No commitments.
+                    {localPrice ? `Estimated in ${localPrice.currency} • ` : ""}Cancel anytime. No commitments.
                   </p>
                 </div>
               </div>

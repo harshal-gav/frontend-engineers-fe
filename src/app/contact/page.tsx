@@ -26,21 +26,23 @@ export const metadata: Metadata = {
 export default function ContactPage() {
   const jsonLd = {
     "@context": "https://schema.org",
-    "@type": "ContactPage",
-    name: "Contact FrontendEngineers.com",
-    url: "https://www.frontendengineers.com/contact",
-    mainEntity: {
-      "@type": "Organization",
-      name: "FrontendEngineers.com",
-      email: "frontendengineersupport@gmail.com",
-      url: "https://www.frontendengineers.com",
-      contactPoint: {
-        "@type": "ContactPoint",
-        email: "frontendengineersupport@gmail.com",
-        contactType: "customer support",
-        availableLanguage: "English",
+    "@graph": [
+      {
+        "@type": "ContactPage",
+        name: "Contact FrontendEngineers.com",
+        url: "https://www.frontendengineers.com/contact",
+        mainEntity: {
+          "@id": "https://www.frontendengineers.com/#organization",
+        },
       },
-    },
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: "Home", item: "https://www.frontendengineers.com" },
+          { "@type": "ListItem", position: 2, name: "Contact", item: "https://www.frontendengineers.com/contact" },
+        ],
+      },
+    ],
   };
 
   return (

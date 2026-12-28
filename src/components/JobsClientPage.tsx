@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { Suspense, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/context/AuthContext";
+import { useLocalPrice } from "@/context/CurrencyContext";
 import { auth } from "@/lib/firebase";
 import { signOut } from "firebase/auth";
 import JobCard from "@/components/JobCard";
@@ -57,14 +58,45 @@ function computeFacets(jobs: Job[]) {
   return facets;
 }
 
+function SearchParamsSync({
+  onParams,
+}: {
+  onParams: (paramsString: string) => void;
+}) {
+  const searchParams = useSearchParams();
+  const paramsString = searchParams?.toString() || "";
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) {
+        onParams(paramsString);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [paramsString, onParams]);
+
+  return null;
+}
+
 // ─── Main Component ──────────────────────────────────────
 
-export default function JobsClientPage() {
+interface JobsClientPageProps {
+  initialJobs?: Job[];
+  initialTotalJobs?: number;
+}
+
+export default function JobsClientPage({
+  initialJobs = [],
+  initialTotalJobs = 0,
+}: JobsClientPageProps) {
   const router = useRouter();
-  const searchParams = useSearchParams();
 
   // Auth & Subscription State
   const { user, loading: authLoading, isSubscribed, isEmployer } = useAuth();
+  const localPrice = useLocalPrice();
 
   const handleLogout = async () => {
     try {
@@ -76,26 +108,26 @@ export default function JobsClientPage() {
 
   // State
   const cacheKey = authLoading ? null : user ? `${user.uid}:${isSubscribed}` : "anon";
-  const [filters, setFilters] = useState<FilterState>(() =>
-    createDefaultFilters(searchParams)
-  );
+  const hasCachedFeed = Boolean(cacheKey && globalJobsCache && globalJobsCacheKey === cacheKey);
+  const [filters, setFilters] = useState<FilterState>(() => createDefaultFilters());
   const [allJobs, setAllJobs] = useState<Job[]>(() =>
-    cacheKey && globalJobsCache && globalJobsCacheKey === cacheKey ? globalJobsCache : []
+    hasCachedFeed && globalJobsCache ? globalJobsCache : initialJobs
   );
-  const [dataLoaded, setDataLoaded] = useState(() =>
-    Boolean(cacheKey && globalJobsCache && globalJobsCacheKey === cacheKey)
-  );
-  const [page, setPage] = useState(() => {
-    const p = searchParams?.get("page");
-    return p ? parseInt(p, 10) || 1 : 1;
-  });
-  const [prevParams, setPrevParams] = useState(searchParams);
-  if (searchParams !== prevParams) {
-    setPrevParams(searchParams);
-    const p = searchParams?.get("page");
+  const [fullFeedLoaded, setFullFeedLoaded] = useState(() => hasCachedFeed);
+  const dataLoaded = fullFeedLoaded || initialJobs.length > 0;
+  const [page, setPage] = useState(1);
+  const [queryString, setQueryString] = useState("");
+  const lastSyncedQueryRef = useRef("");
+
+  const handleUrlParams = useCallback((paramsString: string) => {
+    if (paramsString === lastSyncedQueryRef.current) return;
+    lastSyncedQueryRef.current = paramsString;
+    setQueryString(paramsString);
+    const parsed = new URLSearchParams(paramsString);
+    const p = parsed.get("page");
     setPage(p ? parseInt(p, 10) || 1 : 1);
-    setFilters(createDefaultFilters(searchParams));
-  }
+    setFilters(createDefaultFilters(parsed));
+  }, []);
 
   const [showFilters, setShowFilters] = useState(false);
   const [upgradeModalContext, setUpgradeModalContext] = useState<UpgradeContext | null>(null);
@@ -134,7 +166,7 @@ export default function JobsClientPage() {
           await Promise.resolve();
           if (!cancelled) {
             setAllJobs(globalJobsCache);
-            setDataLoaded(true);
+            setFullFeedLoaded(true);
           }
           return;
         }
@@ -150,7 +182,7 @@ export default function JobsClientPage() {
       } catch (e) {
         console.error("Failed to load jobs", e);
       } finally {
-        if (!cancelled) setDataLoaded(true);
+        if (!cancelled) setFullFeedLoaded(true);
       }
     };
     loadData();
@@ -368,6 +400,24 @@ export default function JobsClientPage() {
 
     // Append deferred jobs at the end (they still show, just further down)
     const finalFiltered = [...spaced, ...deferred];
+    const hasAnyFilter =
+      Boolean(filters.q && filters.q.length >= 2) ||
+      filters.framework.length > 0 ||
+      Boolean(filters.location) ||
+      filters.remoteType.length > 0 ||
+      filters.remoteScope.length > 0 ||
+      filters.seniority.length > 0 ||
+      filters.employmentType.length > 0 ||
+      Boolean(filters.excludeKeywords) ||
+      Boolean(filters.postedWithin);
+
+    if (!fullFeedLoaded && !hasAnyFilter && page === 1 && initialTotalJobs > finalFiltered.length) {
+      return {
+        jobs: finalFiltered.slice(0, PAGE_SIZE),
+        totalJobs: initialTotalJobs,
+        hasMore: initialTotalJobs > PAGE_SIZE,
+      };
+    }
 
     const total = finalFiltered.length;
     const startIndex = (page - 1) * PAGE_SIZE;
@@ -378,32 +428,33 @@ export default function JobsClientPage() {
       totalJobs: total,
       hasMore: startIndex + PAGE_SIZE < total,
     };
-  }, [allJobs, filters, page, dataLoaded, mountTime]);
+  }, [allJobs, filters, page, dataLoaded, mountTime, fullFeedLoaded, initialTotalJobs]);
+
+  const buildQueryString = useCallback((f: FilterState, p: number) => {
+    const params = new URLSearchParams();
+    if (f.q) params.set("q", f.q);
+    if (f.location) params.set("location", f.location);
+    if (f.remoteType.length) params.set("remoteType", f.remoteType.join(","));
+    if (f.framework.length) params.set("framework", f.framework.join(","));
+    if (f.postedWithin) params.set("postedWithin", f.postedWithin);
+    if (f.sortBy !== "newest") params.set("sortBy", f.sortBy);
+    if (f.remoteScope.length) params.set("remoteScope", f.remoteScope.join(","));
+    if (f.seniority.length) params.set("seniority", f.seniority.join(","));
+    if (f.employmentType.length) params.set("employmentType", f.employmentType.join(","));
+    if (f.excludeKeywords) params.set("excludeKeywords", f.excludeKeywords);
+    if (p > 1) params.set("page", p.toString());
+    return params.toString();
+  }, []);
 
   // URL sync
   const syncFiltersToUrl = useCallback(
     (f: FilterState, p: number) => {
-      const params = new URLSearchParams();
-      if (f.q) params.set("q", f.q);
-      if (f.location) params.set("location", f.location);
-      if (f.remoteType.length)
-        params.set("remoteType", f.remoteType.join(","));
-      if (f.framework.length)
-        params.set("framework", f.framework.join(","));
-      if (f.postedWithin) params.set("postedWithin", f.postedWithin);
-      if (f.sortBy !== "newest") params.set("sortBy", f.sortBy);
-      if (f.remoteScope.length)
-        params.set("remoteScope", f.remoteScope.join(","));
-      if (f.seniority.length)
-        params.set("seniority", f.seniority.join(","));
-      if (f.employmentType.length)
-        params.set("employmentType", f.employmentType.join(","));
-      if (f.excludeKeywords) params.set("excludeKeywords", f.excludeKeywords);
-      if (p > 1) params.set("page", p.toString());
-      const query = params.toString();
+      const query = buildQueryString(f, p);
+      lastSyncedQueryRef.current = query;
+      setQueryString(query);
       router.replace(query ? `?${query}` : "/", { scroll: false });
     },
-    [router]
+    [buildQueryString, router]
   );
 
   const handleFilterChange = (newFilters: FilterState) => {
@@ -477,6 +528,9 @@ export default function JobsClientPage() {
 
   return (
     <>
+      <Suspense fallback={null}>
+        <SearchParamsSync onParams={handleUrlParams} />
+      </Suspense>
       {/* ─── Header ─────────────────────────── */}
       <header className="border-b border-[#e2e2e6] bg-white sticky top-0 z-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 sm:py-4 flex flex-col sm:flex-row items-center sm:justify-between gap-3 sm:gap-0">
@@ -600,13 +654,13 @@ export default function JobsClientPage() {
       <section className="pt-6 sm:pt-10 pb-6 sm:pb-8 px-4 text-center bg-white flex flex-col items-center">
         <div className="inline-flex items-center justify-center gap-1.5 bg-[#f0fdf4] text-[#166534] border border-[#bbf7d0] px-3 sm:px-4 py-1.5 rounded-full text-[10px] sm:text-xs font-bold mb-4 sm:mb-6 shadow-sm uppercase tracking-wider">
           <svg className="w-3.5 h-3.5 sm:w-4 sm:h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
-          Curated Remote Roles • Updated Daily
+          Aggregated Remote Roles • Updated Daily
         </div>
         <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold mb-3 sm:mb-5 leading-tight text-gray-900 w-full">
           Remote Frontend Developer Jobs
         </h1>
         <p className="text-sm sm:text-base max-w-2xl mx-auto mb-3 text-gray-600">
-          Aggregated jobs from 100+ sources to save your time. Verified React, TypeScript, Next.js, Vue, and Angular jobs from remote-first companies worldwide.
+          Aggregated from remote job boards, company ATS boards, and LinkedIn. Browse React, TypeScript, Next.js, Vue, and Angular roles from remote-first employers.
         </p>
 
         <div className="mb-4">
@@ -622,14 +676,19 @@ export default function JobsClientPage() {
         </div>
 
         {!isSubscribed && (
-          <div className="flex flex-col items-center justify-center gap-2 mb-6 mt-1">
+          <div className="flex flex-col items-center justify-center gap-1.5 mb-6 mt-1">
             <Link
               href="/pricing"
               prefetch={false}
-              className="w-full sm:w-auto bg-[#d97706] hover:bg-[#b45309] text-white px-8 py-3.5 rounded-full font-bold shadow-lg shadow-orange-500/20 flex items-center justify-center gap-2 text-sm sm:text-base transition-colors"
+              className="w-full sm:w-auto bg-[#d97706] hover:bg-[#b45309] text-white px-6 sm:px-8 py-3.5 rounded-full font-bold shadow-lg shadow-orange-500/20 flex items-center justify-center gap-2 text-sm sm:text-base transition-colors text-center"
             >
-              ⭐ Unlock All Jobs & Referrals - $9/mo
+              ⭐ Unlock All Jobs & Referrals - $9/mo{localPrice ? ` (~${localPrice.formatted})` : ""}
             </Link>
+            {localPrice && (
+              <span className="text-xs text-gray-500">
+                Approx. {localPrice.formatted}/mo estimated local price ({localPrice.currency})
+              </span>
+            )}
           </div>
         )}
 
@@ -752,6 +811,7 @@ export default function JobsClientPage() {
                         index={index}
                         isSaved={savedJobIds.includes(job.id)}
                         onSave={(e) => handleSaveJob(job.id, e)}
+                        queryString={queryString}
                       />
 
                     </React.Fragment>
@@ -781,15 +841,31 @@ export default function JobsClientPage() {
 
             {/* Pagination */}
             {dataLoaded && totalJobs > 0 && (
-              <div className="flex flex-col sm:flex-row items-center justify-between mt-6 sm:mt-8 border-t border-[#e2e2e6] pt-4 sm:pt-6 gap-3 sm:gap-4">
-                <button
-                  onClick={() => handlePageChange(Math.max(1, page - 1))}
-                  disabled={page === 1}
-                  aria-label="Previous page"
-                  className="btn-secondary w-full sm:w-auto px-4 py-2 text-sm disabled:opacity-30 disabled:cursor-not-allowed min-h-[44px]"
-                >
-                  ← Previous
-                </button>
+              <nav aria-label="Jobs pagination" className="flex flex-col sm:flex-row items-center justify-between mt-6 sm:mt-8 border-t border-[#e2e2e6] pt-4 sm:pt-6 gap-3 sm:gap-4">
+                {page > 1 ? (
+                  <Link
+                    href={(() => {
+                      const qs = buildQueryString(filters, page - 1);
+                      return qs ? `/?${qs}` : "/";
+                    })()}
+                    prefetch={false}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      handlePageChange(page - 1);
+                    }}
+                    aria-label="Previous page"
+                    className="btn-secondary w-full sm:w-auto px-4 py-2 text-sm min-h-[44px]"
+                  >
+                    ← Previous
+                  </Link>
+                ) : (
+                  <span
+                    aria-disabled="true"
+                    className="btn-secondary w-full sm:w-auto px-4 py-2 text-sm opacity-30 cursor-not-allowed min-h-[44px]"
+                  >
+                    ← Previous
+                  </span>
+                )}
 
                 <div className="flex items-center gap-2 order-first sm:order-none">
                   {(() => {
@@ -810,33 +886,57 @@ export default function JobsClientPage() {
 
                     const pages = [];
                     for (let i = startPage; i <= endPage; i++) {
+                      const qs = buildQueryString(filters, i);
+                      const href = qs ? `/?${qs}` : "/";
                       pages.push(
-                        <button
+                        <Link
                           key={i}
-                          onClick={() => handlePageChange(i)}
+                          href={href}
+                          prefetch={false}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            handlePageChange(i);
+                          }}
                           aria-label={`Page ${i}`}
+                          aria-current={page === i ? "page" : undefined}
                           className={`w-10 h-10 rounded-lg flex items-center justify-center text-sm font-semibold transition-colors ${page === i
                             ? "bg-[#2563eb] text-white"
                             : "bg-white text-gray-600 hover:text-gray-900 border border-[#e2e2e6] hover:border-[#444]"
                             }`}
                         >
                           {i}
-                        </button>
+                        </Link>
                       );
                     }
                     return pages;
                   })()}
                 </div>
 
-                <button
-                  onClick={() => handlePageChange(page + 1)}
-                  disabled={!hasMore}
-                  aria-label="Next page"
-                  className="btn-secondary w-full sm:w-auto px-4 py-2 text-sm disabled:opacity-30 disabled:cursor-not-allowed min-h-[44px]"
-                >
-                  Next →
-                </button>
-              </div>
+                {hasMore ? (
+                  <Link
+                    href={(() => {
+                      const qs = buildQueryString(filters, page + 1);
+                      return qs ? `/?${qs}` : "/";
+                    })()}
+                    prefetch={false}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      handlePageChange(page + 1);
+                    }}
+                    aria-label="Next page"
+                    className="btn-secondary w-full sm:w-auto px-4 py-2 text-sm min-h-[44px]"
+                  >
+                    Next →
+                  </Link>
+                ) : (
+                  <span
+                    aria-disabled="true"
+                    className="btn-secondary w-full sm:w-auto px-4 py-2 text-sm opacity-30 cursor-not-allowed min-h-[44px]"
+                  >
+                    Next →
+                  </span>
+                )}
+              </nav>
             )}
           </div>
         </div>

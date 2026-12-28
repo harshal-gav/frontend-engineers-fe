@@ -172,8 +172,14 @@ function ensureFileJobsLoaded(): {
 
   for (const job of parsed) {
     const slug = generateSlug(job);
+    const rawLogo = job.company?.logoUrl || null;
+    const safeLogo = rawLogo && rawLogo.includes("logo.clearbit.com") ? null : rawLogo;
     const enrichedJob: Job = {
       ...job,
+      company: {
+        ...job.company,
+        logoUrl: safeLogo,
+      },
       slug,
       isCareerUrl: (job.applyUrl || "").toLowerCase().includes("career"),
     };
@@ -268,7 +274,7 @@ export function loadJobsFromFile(): Job[] {
 /**
  * Deduplicate jobs array based on:
  * 1. Canonical applyUrl (stripping query tracking strings)
- * 2. Company name + Normalized Title + Country
+ * 2. Company name + Normalized Title (collapsing multi-city / multi-country duplicates)
  * Always preserves the newest record by posted date.
  */
 export function deduplicateJobs(jobs: Job[]): Job[] {
@@ -300,8 +306,7 @@ export function deduplicateJobs(jobs: Job[]): Job[] {
 
     const company = (job.company?.name || "").toLowerCase().trim();
     const title = normalizeTitle(job.title || "");
-    const country = (job.country || "").toLowerCase().trim();
-    const tcKey = `${company}:::${title}:::${country}`;
+    const tcKey = `${company}:::${title}`;
 
     if (company && title && seenTitleCompany.has(tcKey)) {
       continue;
@@ -317,12 +322,19 @@ export function deduplicateJobs(jobs: Job[]): Job[] {
 
 /**
  * Filter to active, eligible jobs:
- * - Excludes unpublished/draft/empty jobs (must have title, company name, applyUrl)
- * - Returns all jobs from jobs.json
+ * - Excludes dead/expired jobs (`isDead === true`)
+ * - Excludes incomplete, generic/unknown company, or company-repeats-title records
  */
 export function filterActiveJobs(jobs: Job[]): Job[] {
   return jobs.filter((job) => {
-    if (!job.title || !job.company?.name || !job.applyUrl) return false;
+    if (job.isDead) return false;
+    const title = (job.title || "").trim();
+    const companyName = (job.company?.name || "").trim();
+    if (!title || !companyName || !job.applyUrl) return false;
+    if (/^(unknown|unknown company|company|technology company|confidential|n\/a|none)$/i.test(companyName)) {
+      return false;
+    }
+    if (companyName.toLowerCase() === title.toLowerCase()) return false;
     return true;
   });
 }

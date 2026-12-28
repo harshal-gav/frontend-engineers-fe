@@ -75,22 +75,32 @@ function extractTags(job) {
   }
   
   // 2. Remote Scope
-  const locText = `${job.location || ''} ${job.country || ''} ${job.description || ''}`;
+  const rawCountry = (job.country || '').trim();
+  const locText = `${job.location || ''} ${rawCountry} ${job.description || ''}`;
   let remoteScope = 'GLOBAL';
   let eligibleRegions = ['Global'];
-  
-  if (/\bauthori[sz]ed\s+to\s+work\b/i.test(locText) || /\bno\s+visa\s+sponsorship\b/i.test(locText) || /\bmust\s+be\s+a\s+US\b/i.test(locText)) {
+
+  if (/^(global|worldwide|anywhere|multi-region)$/i.test(rawCountry)) {
+    remoteScope = 'GLOBAL';
+    eligibleRegions = ['Global'];
+  } else if (/^(europe|eu|emea|latam|americas|asia-pacific|apac|africa)$/i.test(rawCountry)) {
+    remoteScope = 'REGION';
+    eligibleRegions = [rawCountry];
+  } else if (/\bauthori[sz]ed\s+to\s+work\b/i.test(locText) || /\bno\s+visa\s+sponsorship\b/i.test(locText) || /\bmust\s+be\s+a\s+US\b/i.test(locText)) {
     remoteScope = 'COUNTRY';
-    eligibleRegions = [job.country || 'United States'];
+    eligibleRegions = [rawCountry || 'United States'];
   } else if (job.location && job.location.includes('Remote - ')) {
     const loc = job.location.replace('Remote - ', '').trim();
-    if (loc !== 'Global' && loc !== 'Anywhere') {
+    if (/^(europe|eu|emea|latam|americas|asia-pacific|apac|africa)$/i.test(loc)) {
+      remoteScope = 'REGION';
+      eligibleRegions = [loc];
+    } else if (!/^(global|worldwide|anywhere|multi-region)$/i.test(loc)) {
       remoteScope = 'COUNTRY';
       eligibleRegions = [loc];
     }
   } else if (/\blatam\b|\beurope\b|\bemea\b/i.test(locText)) {
     remoteScope = 'REGION';
-    eligibleRegions = locText.match(/\blatam\b/i) ? ['LATAM'] : ['Europe'];
+    eligibleRegions = /\blatam\b/i.test(locText) ? ['LATAM'] : ['Europe'];
   }
   
   // 3. Seniority

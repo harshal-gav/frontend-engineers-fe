@@ -22,6 +22,8 @@ export default function LandingJobList({ jobs }: { jobs: Job[] }) {
         const location = formatLocation(job);
         const tags = job.aiTags?.stack?.slice(0, 4) || [];
         const slug = job.slug || job.id;
+        const rawLogo = job.company?.logoUrl;
+        const logoUrl = rawLogo && !rawLogo.includes("logo.clearbit.com") ? rawLogo : null;
 
         return (
           <Link
@@ -32,9 +34,9 @@ export default function LandingJobList({ jobs }: { jobs: Job[] }) {
           >
             <div className="flex items-start gap-3 sm:gap-4">
               {/* Company logo or initial */}
-              {job.company?.logoUrl ? (
+              {logoUrl ? (
                 <img
-                  src={job.company.logoUrl}
+                  src={logoUrl}
                   alt={`${job.company.name} company logo`}
                   width={44}
                   height={44}

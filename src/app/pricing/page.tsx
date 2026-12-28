@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
+import { useLocalPrice } from "@/context/CurrencyContext";
 import { PayPalScriptProvider, PayPalButtons } from "@paypal/react-paypal-js";
 import { useState, useEffect } from "react";
 
@@ -21,6 +22,7 @@ const TESTIMONIALS: { name: string; role: string; quote: string; avatar?: string
 export default function PricingPage() {
   const router = useRouter();
   const { user, isSubscribed } = useAuth();
+  const localPrice = useLocalPrice();
   const [error, setError] = useState<string | null>(null);
   const [providerKey, setProviderKey] = useState<number>(() => Date.now());
   const [stats, setStats] = useState<{ jobCount: number; companyCount: number } | null>(null);
@@ -146,7 +148,7 @@ export default function PricingPage() {
             Get Hired Faster with <span className="text-[#2563eb]">Less Competition.</span>
           </h1>
           <p className="text-lg sm:text-xl text-gray-600 mt-2 max-w-2xl mx-auto text-center leading-relaxed">
-            Curated remote frontend jobs from 100+ sources. Unlock 1-click apply links, exclusive community referrals, and daily alerts for $9/mo.
+            Remote frontend jobs aggregated daily from remote job boards, company ATS boards, and LinkedIn. Unlock 1-click apply links, community referrals, and daily alerts for $9/mo{localPrice ? ` (approx. ${localPrice.formatted}/mo)` : ""}.
           </p>
         </div>
 
@@ -199,7 +201,7 @@ export default function PricingPage() {
                       <td className="highlight-cell text-center">✓ Available</td>
                     </tr>
                     <tr>
-                      <td>100% remote frontend developer jobs curated daily</td>
+                      <td>Remote-first frontend developer jobs aggregated daily</td>
                       <td className="highlight-cell text-center">✓ Free</td>
                       <td className="highlight-cell text-center">✓ Available</td>
                     </tr>
@@ -276,7 +278,19 @@ export default function PricingPage() {
                   <span className="text-5xl font-bold text-gray-900">$9</span>
                   <span className="text-gray-600 mb-1">/month</span>
                 </div>
-
+                {localPrice && (
+                  <div className="mt-2.5 flex flex-col items-center gap-1">
+                    <span className="inline-flex items-center gap-1.5 text-sm text-[#2563eb] font-semibold bg-[#2563eb]/10 px-3.5 py-1 rounded-full">
+                      ≈ {localPrice.formatted}/month
+                      <span className="text-xs font-normal opacity-80">
+                        (est. {localPrice.currency})
+                      </span>
+                    </span>
+                    <span className="text-[11px] text-gray-500">
+                      Estimated local price · updated USD exchange rate
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* Cancel anytime line */}
@@ -319,7 +333,7 @@ export default function PricingPage() {
                   <svg className="w-5 h-5 text-[#2563eb] shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"></path>
                   </svg>
-                  <span>100% remote. 100% frontend. Updated every 24 hours.</span>
+                  <span>Remote-first frontend roles. Updated every 24 hours.</span>
                 </li>
                 <li className="flex items-center gap-3">
                   <svg className="w-5 h-5 text-[#2563eb] shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -337,7 +351,7 @@ export default function PricingPage() {
                     onClick={() => router.push("/auth/signup?redirect=/pricing")}
                     className="w-full py-3.5 sm:py-4 px-4 sm:px-6 rounded-full text-white bg-[#d97706] hover:bg-[#b45309] font-bold text-sm sm:text-base md:text-lg shadow-lg shadow-orange-500/20 transition-all flex items-center justify-center gap-1.5 sm:gap-2 text-center leading-tight active:scale-[0.99]"
                   >
-                    ⭐ Unlock Jobs &amp; Referrals - $9/mo
+                    ⭐ Unlock Jobs &amp; Referrals - $9/mo{localPrice ? ` (~${localPrice.formatted})` : ""}
                   </button>
                 ) : (
 
@@ -395,7 +409,7 @@ export default function PricingPage() {
                 {user && (
                   <div className="mt-4 text-xs text-gray-600 text-center leading-relaxed">
                     By subscribing, you agree to our <Link href="/legal/terms-of-service" className="text-[#2563eb] hover:underline">Terms of Service</Link> and <Link href="/legal/privacy-policy" className="text-[#2563eb] hover:underline">Privacy Policy</Link>.
-                    Your subscription renews automatically at $9/month until cancelled.
+                    Your subscription renews automatically at $9/month{localPrice ? ` (approx. ${localPrice.formatted}/mo)` : ""} until cancelled.
                   </div>
                 )}
 

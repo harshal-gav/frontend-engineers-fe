@@ -172,12 +172,16 @@ function isExplicitlyNonRemote(description = '', title = '', location = '') {
   if (!d) return false;
   if (
     /\bthis\s+(?:role|position)\s+is\s+(?:hybrid|on-?site|in-?office)\b/i.test(d) ||
-    /\b(?:work|location)\s+(?:type|arrangement|model|schedule|environment|location)\s*[:\-]\s*(?:hybrid|on-?site|in-?office)\b/i.test(d) ||
-    /\b(?:hybrid|on-?site|onsite)\s+(?:role|position|opportunity|schedule|model|policy|requirement|working|work\s+environment)\b/i.test(d) ||
+    /\b(?:work|location|workplace)\s+(?:type|arrangement|model|schedule|environment|location)\s*[:\-]\s*(?:hybrid|on-?site|onsite|in-?office)\b/i.test(d) ||
+    /\b(?:hybrid|on-?site|onsite)\s+(?:role|position|opportunity|schedule|model|policy|requirement|working|work\s+environment|office)\b/i.test(d) ||
+    /\b(?:on-?site\s+or\s+hybrid|hybrid\s+or\s+on-?site|remote\s+or\s+hybrid|flexible\s+remote\s+and\s+hybrid|choose\s+between\s+remote,\s+hybrid|work-from-home,\s+hybrid,\s+or\s+work-from-the-office|remote,\s+hybrid,\s+or\s+on-?site)\b/i.test(d) ||
+    /\bhybrid\s+work(?:ing)?\s+(?:model|practices?|options?|arrangement|schedule)\b/i.test(d) ||
+    /\bhybrid,\s+[a-z]{3,}/i.test(d) ||
     /\bare\s+(?:onsite|on-?site|hybrid)\s+(?:monday|tuesday|wednesday|thursday|friday|\d+\s+days)\b/i.test(d) ||
     /\bbased\s+in\s+(?:an|our)\s+office\b/i.test(d) ||
     /\b\d+\s*(?:\+|\-\s*\d+)?\s*days?\s+(?:a|per)\s+week\s+(?:in|at|from)\s+(?:the\s+)?office\b/i.test(d) ||
-    /\bon-?site\s+(?:presence|attendance)\s+(?:is\s+)?required\b/i.test(d)
+    /\bon-?site\s+(?:presence|attendance)\s+(?:is\s+)?required\b/i.test(d) ||
+    /\bin-?office\s+(?:days|perk|presence|attendance|requirement)\b/i.test(d)
   ) {
     return true;
   }
@@ -222,7 +226,7 @@ function isStrictFrontend(title, location = '', description = '', checkId = '') 
   if (/\b(data\s+engineer|data\s+scientist|machine\s+learning|\bai\/ml\b|\bml\b|big\s+data|etl|database|dba|postgres|sql|mongodb)\b/i.test(t)) return false;
   if (/\b(qa\b|sdet|quality\s+assurance|test\s+engineer|test\s+automation)\b/i.test(t)) return false;
   if (/\b(chip\s+design|silicon|rtl|soc\s+integration|asic|fpga|verilog|vlsi)\b/i.test(t)) return false;
-  if (/\banalyst\b/i.test(t)) return false;
+  if (/\banalyst\b|\bproduct\s+compliance\b|\binfrastructure\s+manager\b/i.test(t)) return false;
   if (/\bapplication\s+support\b/i.test(t)) return false;
 
   // 3. Negative filter: NO On-site / Hybrid / Relocation
@@ -241,6 +245,42 @@ function isStrictFrontend(title, location = '', description = '', checkId = '') 
   return true;
 }
 
+function summarizeMultiCountry(rawValue = '') {
+  const parts = rawValue
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length <= 3) return rawValue.trim();
+
+  const lower = rawValue.toLowerCase();
+  if (parts.length >= 100) return 'Multi-Region';
+
+  const hasEurope = /\b(germany|france|poland|spain|italy|netherlands|austria|sweden|united kingdom)\b/.test(lower);
+  const hasLatam = /\b(brazil|mexico|colombia|argentina|chile|peru)\b/.test(lower);
+  const hasApac = /\b(australia|india|japan|singapore|philippines|vietnam|indonesia)\b/.test(lower);
+  const hasAfrica = /\b(nigeria|kenya|south africa|ghana|egypt|morocco)\b/.test(lower);
+
+  if (hasEurope && hasAfrica && !hasLatam) return 'EMEA';
+  if (hasEurope && !hasLatam && !hasApac) return 'Europe';
+  if (hasLatam && !hasEurope && !hasApac) return 'LATAM';
+  if (hasApac && !hasEurope && !hasLatam) return 'Asia-Pacific';
+  if (hasAfrica && !hasEurope && !hasLatam) return 'Africa';
+  return 'Multi-Region';
+}
+
+function isValidCompanyName(companyName = '', title = '') {
+  const cleanCompany = decodeHtmlEntities(companyName).replace(/\s+/g, ' ').trim();
+  const cleanTitle = decodeHtmlEntities(title).replace(/\s+/g, ' ').trim();
+  if (!cleanCompany || cleanCompany.length < 2) return false;
+  if (/^(unknown|unknown company|company|technology company|confidential|n\/a|none)$/i.test(cleanCompany)) {
+    return false;
+  }
+  if (cleanTitle && cleanCompany.toLowerCase() === cleanTitle.toLowerCase()) {
+    return false;
+  }
+  return true;
+}
+
 function normalizeLocationAndCountry(rawLocation = '', rawCountry = '') {
   const loc = decodeHtmlEntities(stripCdata(rawLocation)).trim();
   const ctry = decodeHtmlEntities(stripCdata(rawCountry)).trim();
@@ -253,16 +293,18 @@ function normalizeLocationAndCountry(rawLocation = '', rawCountry = '') {
   }
 
   if (ctry && !isGenericRemote(ctry)) {
-    const finalLoc = loc && !isGenericRemote(loc)
-      ? (loc.toLowerCase().includes('remote') ? loc : `Remote - ${loc}`)
-      : `Remote - ${ctry}`;
-    return { location: finalLoc, country: ctry };
+    const cleanCountry = summarizeMultiCountry(ctry);
+    const cleanLoc = loc && !isGenericRemote(loc) ? summarizeMultiCountry(loc) : '';
+    const finalLoc = cleanLoc
+      ? (cleanLoc.toLowerCase().includes('remote') ? cleanLoc : `Remote - ${cleanLoc}`)
+      : `Remote - ${cleanCountry}`;
+    return { location: finalLoc, country: cleanCountry };
   }
 
   if (loc && !isGenericRemote(loc)) {
-    const cleanLoc = loc.replace(/^remote\s*[-–]\s*/i, '').trim();
+    const cleanLoc = summarizeMultiCountry(loc.replace(/^remote\s*[-–]\s*/i, '').trim());
     return {
-      location: loc.toLowerCase().includes('remote') ? loc : `Remote - ${cleanLoc}`,
+      location: loc.toLowerCase().includes('remote') && !loc.includes(',') ? loc : `Remote - ${cleanLoc}`,
       country: cleanLoc || 'Remote'
     };
   }
@@ -399,9 +441,8 @@ function buildDedupeContext(jobs) {
     }
     const comp = (job.company?.name || '').toLowerCase().trim();
     const normTitle = normalizeTitleKey(job.title || '');
-    const ctry = (job.country || '').toLowerCase().trim();
     if (comp && normTitle) {
-      existingTitleCompanyKeys.add(`${comp}:::${normTitle}:::${ctry}`);
+      existingTitleCompanyKeys.add(`${comp}:::${normTitle}`);
     }
   }
   existingHashes._titleCompanyKeys = existingTitleCompanyKeys;
@@ -439,9 +480,13 @@ function buildAndSaveJob({
   const normHash = generateId(normUrl);
 
   const cleanTitle = decodeHtmlEntities(title).replace(/\s+/g, ' ').trim();
-  const cleanCompany = decodeHtmlEntities(companyName || 'Technology Company').replace(/\s+/g, ' ').trim() || 'Technology Company';
+  const cleanCompany = decodeHtmlEntities(companyName || '').replace(/\s+/g, ' ').trim();
+  if (!isValidCompanyName(cleanCompany, cleanTitle)) {
+    return false;
+  }
+
   const normalizedLoc = normalizeLocationAndCountry(location, country);
-  const tcKey = `${cleanCompany.toLowerCase()}:::${normalizeTitleKey(cleanTitle)}:::${normalizedLoc.country.toLowerCase()}`;
+  const tcKey = `${cleanCompany.toLowerCase()}:::${normalizeTitleKey(cleanTitle)}`;
   const tcSet = existingHashes._titleCompanyKeys;
 
   if (
@@ -456,6 +501,7 @@ function buildAndSaveJob({
 
   const companyDomain = cleanCompany.toLowerCase().replace(/[^a-z0-9]/g, '') + '.com';
   const jobSlug = generateSlug(cleanTitle, cleanCompany, sourceHash);
+  const safeLogoUrl = logoUrl && !String(logoUrl).includes('logo.clearbit.com') ? logoUrl : null;
 
   const parsedPosted = postedAt ? new Date(postedAt) : new Date();
   const postedIso = Number.isNaN(parsedPosted.getTime()) ? new Date().toISOString() : parsedPosted.toISOString();
@@ -473,9 +519,9 @@ function buildAndSaveJob({
     company: {
       id: companyDomain.split('.')[0] || 'company',
       name: cleanCompany,
-      logoUrl: logoUrl || `https://logo.clearbit.com/${companyDomain}`,
+      logoUrl: safeLogoUrl,
       industry: industry || 'Technology',
-      website: companyWebsite || `https://${companyDomain}`
+      website: companyWebsite || null
     },
     slug: jobSlug
   };
@@ -1420,6 +1466,8 @@ module.exports = {
   isFreshDate,
   isExplicitlyNonRemote,
   isStrictFrontend,
+  isValidCompanyName,
+  normalizeTitleKey,
   normalizeLocationAndCountry,
   parseRssItems,
   fetchSafeText,

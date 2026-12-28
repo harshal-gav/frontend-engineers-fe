@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { type Job, type RelatedJobSummary, hasSourceDescription, formatLocation } from "@/lib/jobs";
 import UpgradeModal, { type UpgradeContext } from "@/components/UpgradeModal";
 
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useAuth } from "@/context/AuthContext";
+import { useLocalPrice } from "@/context/CurrencyContext";
 
 const emptySubscribe = () => () => {};
 
@@ -30,12 +30,41 @@ const LOGO_GRADIENTS = [
 
 interface JobDetailProps {
   job: Job;
+  slug?: string;
   relatedJobs?: RelatedJobSummary[];
 }
 
-export default function JobDetail({ job, relatedJobs = [] }: JobDetailProps) {
+export default function JobDetail({ job, slug, relatedJobs = [] }: JobDetailProps) {
   const { user, isSubscribed, loading: authLoading } = useAuth();
-  const pathname = usePathname();
+  const localPrice = useLocalPrice();
+  const [unlockedJob, setUnlockedJob] = useState<Job | null>(null);
+  const activeJob = isSubscribed && unlockedJob ? unlockedJob : job;
+
+  useEffect(() => {
+    if (authLoading || !user || !isSubscribed) return;
+    const jobSlug = slug || job.slug || job.id;
+    let cancelled = false;
+
+    async function loadFullJob() {
+      try {
+        const token = await user!.getIdToken();
+        const res = await fetch(`/api/jobs/${encodeURIComponent(jobSlug)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok && !cancelled) {
+          const data = (await res.json()) as Job;
+          setUnlockedJob(data);
+        }
+      } catch {
+        // Keep teaser fallback if request fails
+      }
+    }
+
+    loadFullJob();
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, user, isSubscribed, slug, job.slug, job.id]);
   const backHref = useSyncExternalStore(
     emptySubscribe,
     () => (typeof window !== "undefined" && window.location.search ? `/${window.location.search}` : "/"),
@@ -82,14 +111,16 @@ export default function JobDetail({ job, relatedJobs = [] }: JobDetailProps) {
   };
 
 
-  const remote = REMOTE_CONFIG[job.remoteType] || REMOTE_CONFIG.REMOTE;
+  const remote = REMOTE_CONFIG[activeJob.remoteType] || REMOTE_CONFIG.REMOTE;
+
+  const rawLogo = activeJob.company?.logoUrl;
+  const logoUrl = rawLogo && !rawLogo.includes("logo.clearbit.com") ? rawLogo : null;
 
   const gradientIndex =
-    (job.company?.name || "X").charCodeAt(0) % LOGO_GRADIENTS.length;
+    (activeJob.company?.name || "X").charCodeAt(0) % LOGO_GRADIENTS.length;
 
-  // Determine if the content should be locked (non-subscribed user)
-  // Wait for auth to finish loading before showing the lock state
-  const showLocked = !authLoading && !isSubscribed;
+  // Match SSR and initial client render consistently as locked teaser until Pro access resolves
+  const showLocked = !isSubscribed;
 
   return (
     <div className="min-h-screen bg-[var(--bg-primary)]">
@@ -124,27 +155,29 @@ export default function JobDetail({ job, relatedJobs = [] }: JobDetailProps) {
           <div
             className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl flex items-center justify-center text-gray-900 font-bold text-xl flex-shrink-0 overflow-hidden"
             style={{
-              background: job.company?.logoUrl
+              background: logoUrl
                 ? "var(--bg-secondary)"
                 : LOGO_GRADIENTS[gradientIndex],
             }}
           >
-            {job.company?.logoUrl ? (
+            {logoUrl ? (
               <img
-                src={job.company.logoUrl}
-                alt={`${job.company.name || 'Company'} logo`}
+                src={logoUrl}
+                alt={`${activeJob.company.name || 'Company'} logo`}
                 className="w-full h-full object-contain p-2"
                 width={64}
                 height={64}
                 loading="lazy"
                 onError={(e) => {
                   (e.target as HTMLImageElement).style.display = "none";
-                  (e.target as HTMLImageElement).parentElement!.textContent =
-                    (job.company?.name || "?")[0];
+                  if ((e.target as HTMLImageElement).parentElement) {
+                    (e.target as HTMLImageElement).parentElement!.textContent =
+                      (activeJob.company?.name || "?")[0];
+                  }
                 }}
               />
             ) : (
-              <span>{(job.company?.name || "?")[0]}</span>
+              <span>{(activeJob.company?.name || "?")[0]}</span>
             )}
           </div>
 
@@ -152,24 +185,24 @@ export default function JobDetail({ job, relatedJobs = [] }: JobDetailProps) {
             <div className="flex items-center gap-2 flex-wrap mb-1">
               {/* Title is ALWAYS visible */}
               <h1 className="text-xl sm:text-2xl md:text-3xl font-bold leading-tight">
-                {job.title}
+                {activeJob.title}
               </h1>
             </div>
             {/* Company name - visible to all users */}
             <p className="text-base sm:text-lg text-[var(--text-secondary)]">
-              {job.company?.name}
-              {job.company?.industry && (
+              {activeJob.company?.name}
+              {activeJob.company?.industry && (
                 <span className="text-[var(--text-muted)]">
                   {" "}
-                  · {job.company.industry}
+                  · {activeJob.company.industry}
                 </span>
               )}
             </p>
 
             {/* Tech Tags - visible to all users */}
-            {job.aiTags?.stack && job.aiTags.stack.length > 0 && (
+            {activeJob.aiTags?.stack && activeJob.aiTags.stack.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
-                {job.aiTags.stack.map((tag) => (
+                {activeJob.aiTags.stack.map((tag) => (
                   <span
                     key={tag}
                     className="text-xs font-medium bg-blue-50 text-[#2563eb] border border-blue-200/60 px-2.5 py-0.5 rounded-full"
@@ -200,9 +233,11 @@ export default function JobDetail({ job, relatedJobs = [] }: JobDetailProps) {
               onClick={() => setUpgradeModalContext("details")}
               className="inline-flex items-center gap-2 bg-[#d97706] hover:bg-[#b45309] text-white px-8 py-3 rounded-full font-bold shadow-lg shadow-orange-500/20 transition-colors text-base"
             >
-              ⭐ Get Pro - $9/month
+              ⭐ Get Pro - $9/month{localPrice ? ` (~${localPrice.formatted})` : ""}
             </button>
-            <p className="text-xs text-gray-500">Cancel anytime. Instant access.</p>
+            <p className="text-xs text-gray-500">
+              {localPrice ? `Approx. ${localPrice.formatted}/mo (${localPrice.currency} est.) • ` : ""}Cancel anytime. Instant access.
+            </p>
           </div>
         </div>
       )}
@@ -214,59 +249,50 @@ export default function JobDetail({ job, relatedJobs = [] }: JobDetailProps) {
         </span>
 
         <span className="text-sm text-[var(--text-muted)] font-medium">
-          📍 {formatLocation(job)}
+          📍 {formatLocation(activeJob)}
         </span>
       </div>
 
 
       {/* Apply Button (Desktop) - only for Pro users */}
-      {!showLocked && job.applyUrl && (
+      {!showLocked && activeJob.applyUrl && (
         <div className="hidden sm:block mb-8">
-          {user ? (
-            <a
-              href={job.applyUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn-primary inline-flex min-h-[48px] px-8 text-base"
-            >
-              Apply Now →
-            </a>
-          ) : (
-            <Link
-              href={`/auth/login?redirect=${encodeURIComponent(pathname)}`}
-              className="btn-primary inline-flex min-h-[48px] px-8 text-base items-center justify-center"
-            >
-              Login to Apply →
-            </Link>
-          )}
+          <a
+            href={activeJob.applyUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn-primary inline-flex min-h-[48px] px-8 text-base"
+          >
+            Apply Now →
+          </a>
         </div>
       )}
 
       {/* Description - snippet visible to free users, rest paywalled */}
       <div className="mb-8">
         <h2 className="text-lg font-semibold mb-3">Job Description</h2>
-        {hasSourceDescription(job) && job.description ? (
+        {hasSourceDescription(activeJob) && activeJob.description ? (
           showLocked ? (
             <div className="space-y-4">
               {/* Unblurred Description Snippet visible to all users & crawlers */}
               <div className="prose prose-invert prose-sm max-w-none text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap">
-                {job.description.length > 280
-                  ? `${job.description.slice(0, 280)}...`
-                  : job.description}
+                {activeJob.description.length > 280
+                  ? `${activeJob.description.slice(0, 280)}...`
+                  : activeJob.description}
               </div>
-              {/* Paywalled remaining text blurred for free users */}
-              {job.description.length > 280 && (
-                <div
-                  className="paywalled-content job-locked-blur select-none pointer-events-none prose prose-invert prose-sm max-w-none text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap"
-                  aria-hidden="true"
-                >
-                  {job.description.slice(280)}
-                </div>
-              )}
+              <div
+                className="job-locked-blur select-none pointer-events-none space-y-2 pt-2"
+                aria-hidden="true"
+              >
+                <div className="h-4 bg-gray-200 rounded w-11/12" />
+                <div className="h-4 bg-gray-200 rounded w-4/5" />
+                <div className="h-4 bg-gray-200 rounded w-5/6" />
+                <div className="h-4 bg-gray-200 rounded w-2/3" />
+              </div>
             </div>
           ) : (
             <div className="prose prose-invert prose-sm max-w-none text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap">
-              {job.description}
+              {activeJob.description}
             </div>
           )
         ) : (
@@ -276,16 +302,16 @@ export default function JobDetail({ job, relatedJobs = [] }: JobDetailProps) {
               <div>
                 <h3 className="font-semibold text-gray-900 mb-1">Detailed Description Available on Source Portal</h3>
                 <p className="text-sm text-gray-600 mb-3">
-                  This {job.title} role is actively listed by {job.company?.name || "the employer"}. The complete requirements, responsibilities, and application details are published directly on the company&apos;s verified careers portal.
+                  This {activeJob.title} role is listed by {activeJob.company?.name || "the employer"}. The complete requirements, responsibilities, and application instructions are available on the company&apos;s careers page or original listing.
                 </p>
-                {!showLocked && job.applyUrl && (
+                {!showLocked && activeJob.applyUrl && (
                   <a
-                    href={job.applyUrl}
+                    href={activeJob.applyUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#2563eb] hover:underline"
                   >
-                    View Official Listing on {job.company?.name || "Company Site"} →
+                    View Official Listing on {activeJob.company?.name || "Company Site"} →
                   </a>
                 )}
               </div>
@@ -341,7 +367,7 @@ export default function JobDetail({ job, relatedJobs = [] }: JobDetailProps) {
     </main>
 
       {/* ─── Mobile Sticky Apply CTA ─────────────── */}
-      {!showLocked && job.applyUrl && (
+      {!showLocked && activeJob.applyUrl && (
         <div
           className="fixed bottom-0 left-0 right-0 sm:hidden z-30 border-t border-[var(--border-card)]"
           style={{
@@ -350,23 +376,14 @@ export default function JobDetail({ job, relatedJobs = [] }: JobDetailProps) {
           }}
         >
           <div className="px-4 py-3">
-            {user ? (
-              <a
-                href={job.applyUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn-primary w-full min-h-[48px] text-base font-bold rounded-xl flex items-center justify-center"
-              >
-                Apply Now →
-              </a>
-            ) : (
-              <Link
-                href={`/auth/login?redirect=${encodeURIComponent(pathname)}`}
-                className="btn-primary w-full min-h-[48px] text-base font-bold rounded-xl flex items-center justify-center"
-              >
-                Login to Apply →
-              </Link>
-            )}
+            <a
+              href={activeJob.applyUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-primary w-full min-h-[48px] text-base font-bold rounded-xl flex items-center justify-center"
+            >
+              Apply Now →
+            </a>
           </div>
         </div>
       )}
@@ -385,7 +402,7 @@ export default function JobDetail({ job, relatedJobs = [] }: JobDetailProps) {
               onClick={() => setUpgradeModalContext("details")}
               className="bg-[#d97706] hover:bg-[#b45309] text-white w-full min-h-[48px] text-base font-bold rounded-xl flex items-center justify-center gap-2 transition-colors"
             >
-              🔒 Unlock Full Details - $9/mo
+              🔒 Unlock Full Details - $9/mo{localPrice ? ` (~${localPrice.formatted})` : ""}
             </button>
           </div>
         </div>

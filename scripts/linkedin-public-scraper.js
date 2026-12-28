@@ -459,12 +459,18 @@ async function runLinkedInPublicScraper() {
             continue;
           }
 
+          if (!card.company || card.company.trim().toLowerCase() === card.title.trim().toLowerCase()) {
+            processedJobIdsSet.add(card.jobId);
+            state.processedJobIds.push(card.jobId);
+            continue;
+          }
+
           const finalApplyUrl = detail.externalApplyUrl || canonicalUrl;
           const locInfo = resolveLinkedInLocation(country, card.cardLocation, detail.description);
 
           const saved = buildAndSaveJob({
             title: card.title,
-            companyName: card.company || 'Technology Company',
+            companyName: card.company,
             applyUrl: finalApplyUrl,
             description: detail.description,
             location: locInfo.location,

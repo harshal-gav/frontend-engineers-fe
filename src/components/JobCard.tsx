@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { timeAgo, formatLocation, isPostedWithinHours, type Job } from "@/lib/jobs";
 
 // ─── Config ──────────────────────────────────────────────
@@ -11,8 +10,6 @@ const REMOTE_CONFIG = {
   HYBRID: { label: "Hybrid", class: "badge-hybrid", icon: "🏢" },
   ONSITE: { label: "On-site", class: "badge-onsite", icon: "📍" },
 } as const;
-
-
 
 const LOGO_COLORS = [
   "#3b4a6b",
@@ -29,36 +26,30 @@ interface JobCardProps {
   index?: number;
   isSaved?: boolean;
   onSave?: (e: React.MouseEvent) => void;
+  queryString?: string;
 }
 
 export default function JobCard({
   job,
-  index = 0,
   isSaved = false,
-  onSave
+  onSave,
+  queryString,
 }: JobCardProps) {
-  const searchParams = useSearchParams();
   const remote = REMOTE_CONFIG[job.remoteType] || REMOTE_CONFIG.REMOTE;
   const isLocked = job.isLocked === true;
 
-  let displayLocation = job.location || "";
-  if (displayLocation.toLowerCase().startsWith("remote - ")) {
-    displayLocation = displayLocation.substring(9);
-  } else if (displayLocation.toLowerCase() === "remote") {
-    displayLocation = "";
-  }
+  const rawLogoUrl = job.company?.logoUrl;
+  const logoUrl =
+    rawLogoUrl && !rawLogoUrl.includes("logo.clearbit.com") ? rawLogoUrl : null;
 
   const gradientIndex =
     (job.company?.name || "X").charCodeAt(0) % LOGO_COLORS.length;
   const postedDate = timeAgo(job.postedAt);
   const showUrgencyTag = isPostedWithinHours(job.postedAt, 72);
 
-  // Locked cards link to pricing, unlocked cards link to job detail
+  // Always link to the job detail page so crawlers and visitors can inspect job info directly
   const slug = job.slug || job.id;
-  const paramsString = searchParams?.toString();
-  const internalHref = isLocked
-    ? "/pricing"
-    : paramsString ? `/jobs/${slug}?${paramsString}` : `/jobs/${slug}`;
+  const internalHref = queryString ? `/jobs/${slug}?${queryString}` : `/jobs/${slug}`;
 
   const cardContent = (
     <article className={`glass-card relative overflow-hidden bg-white p-5 sm:p-6 cursor-pointer group hover:border-[#2563eb]/40 hover:shadow-xl hover:shadow-[#2563eb]/5 transition-all duration-300 flex flex-row gap-4 sm:gap-6 items-start rounded-2xl h-full ${isLocked ? "job-card-locked" : ""}`}>
@@ -66,14 +57,14 @@ export default function JobCard({
       <div
         className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl flex items-center justify-center text-white font-bold text-lg sm:text-xl flex-shrink-0 overflow-hidden border border-gray-100 shadow-sm ${isLocked ? "relative z-10" : ""}`}
         style={{
-          background: job.company?.logoUrl
+          background: logoUrl
             ? "#ffffff"
             : LOGO_COLORS[gradientIndex],
         }}
       >
-        {job.company?.logoUrl ? (
+        {logoUrl ? (
           <img
-            src={job.company.logoUrl}
+            src={logoUrl}
             alt={`${job.company?.name || "Company"} logo`}
             className="w-full h-full object-contain p-2"
             width={64}
@@ -81,23 +72,11 @@ export default function JobCard({
             loading="lazy"
             onError={(e) => {
               const img = e.target as HTMLImageElement;
-              if (!img.dataset.fallback) {
-                img.dataset.fallback = "true";
-                let domain = "google.com";
-                if (job.company?.website) {
-                  try {
-                    domain = new URL(job.company.website).hostname;
-                  } catch { }
-                } else if (job.company?.logoUrl && job.company.logoUrl.includes("clearbit.com/")) {
-                  domain = job.company.logoUrl.split("clearbit.com/")[1];
-                }
-                img.src = `https://www.google.com/s2/favicons?domain=${domain}&sz=128`;
-              } else {
-                img.style.display = "none";
-                img.parentElement!.textContent =
-                  (job.company?.name || "?")[0];
-                img.parentElement!.style.background = LOGO_COLORS[gradientIndex];
-                img.parentElement!.style.color = "#ffffff";
+              img.style.display = "none";
+              if (img.parentElement) {
+                img.parentElement.textContent = (job.company?.name || "?")[0];
+                img.parentElement.style.background = LOGO_COLORS[gradientIndex];
+                img.parentElement.style.color = "#ffffff";
               }
             }}
           />
@@ -128,7 +107,7 @@ export default function JobCard({
               )}
             </div>
 
-            {/* Remote tag - visible to ALL users (free and pro) */}
+            {/* Remote tag & tech stack - visible to ALL users */}
             <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
               <span className={`badge ${remote.class} px-2.5 py-0.5 text-[11px] font-bold rounded-md border border-emerald-600/20 shadow-sm inline-flex items-center gap-1.5 shrink-0`}>
                 <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -136,6 +115,14 @@ export default function JobCard({
                 </svg>
                 <span>{remote.label}</span>
               </span>
+              {job.aiTags?.stack?.slice(0, 3).map((tech) => (
+                <span
+                  key={tech}
+                  className="px-2 py-0.5 text-[11px] font-medium bg-blue-50 text-[#2563eb] border border-blue-100 rounded-md"
+                >
+                  {tech}
+                </span>
+              ))}
             </div>
           </div>
 
@@ -201,7 +188,7 @@ export default function JobCard({
       {isLocked && (
         <span className="job-locked-badge">
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
-          Unlock with Pro
+          View Details
         </span>
       )}
     </article>
@@ -211,8 +198,7 @@ export default function JobCard({
     <Link
       href={internalHref}
       prefetch={false}
-      className="block h-full animate-fade-in-up"
-      style={{ animationDelay: `${index * 50}ms` }}
+      className="block h-full"
     >
       {cardContent}
     </Link>

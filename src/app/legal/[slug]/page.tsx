@@ -72,20 +72,35 @@ export default async function LegalPage({ params }: LegalPageProps) {
   }
 
   const content = fs.readFileSync(contentPath, "utf-8");
+  const titleLabel = LEGAL_METADATA[slug]?.title.split(" – ")[0] || slug.replace(/-/g, " ");
+  const breadcrumbJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: "https://www.frontendengineers.com" },
+      { "@type": "ListItem", position: 2, name: titleLabel, item: `https://www.frontendengineers.com/legal/${slug}` },
+    ],
+  };
 
   return (
-    <div className="min-h-screen bg-white text-gray-700 py-16 px-4">
-      <div className="max-w-3xl mx-auto">
-        <Link href="/" className="text-[#2563eb] hover:underline mb-8 inline-block">
-          &larr; Back to Home
-        </Link>
-        <div className="prose prose-base md:prose-lg max-w-none break-words overflow-hidden w-full prose-p:text-gray-700 prose-headings:text-gray-900 prose-a:text-[#2563eb] prose-a:no-underline hover:prose-a:underline">
-          <ReactMarkdown>{content}</ReactMarkdown>
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
+      />
+      <div className="min-h-screen bg-white text-gray-700 py-16 px-4">
+        <div className="max-w-3xl mx-auto">
+          <Link href="/" className="text-[#2563eb] hover:underline mb-8 inline-block">
+            &larr; Back to Home
+          </Link>
+          <div className="prose prose-base md:prose-lg max-w-none break-words overflow-hidden w-full prose-p:text-gray-700 prose-headings:text-gray-900 prose-a:text-[#2563eb] prose-a:no-underline hover:prose-a:underline">
+            <ReactMarkdown>{content}</ReactMarkdown>
+          </div>
+          
+          {slug === "refund-policy" && <CancelMembershipButton />}
         </div>
-        
-        {slug === "refund-policy" && <CancelMembershipButton />}
       </div>
-    </div>
+    </>
   );
 }
 

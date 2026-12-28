@@ -58,22 +58,26 @@ export async function GET(request: Request) {
     if (!isPremium) {
       // Locked cards never display descriptions, locations, or apply links;
       // keeping only card metadata + tech stack cuts payload size by ~78%.
-      const lockedJobs = sortedJobs.map((job) => ({
-        id: job.id,
-        title: job.title,
-        slug: job.slug,
-        postedAt: job.postedAt,
-        remoteType: job.remoteType,
-        isLocked: true,
-        company: {
-          name: job.company?.name || "Company",
-          logoUrl: job.company?.logoUrl || null,
-          industry: job.company?.industry || null,
-        },
-        ...(job.aiTags?.stack?.length && {
-          aiTags: { stack: job.aiTags.stack },
-        }),
-      }));
+      const lockedJobs = sortedJobs.map((job) => {
+        const rawLogo = job.company?.logoUrl || null;
+        const safeLogo = rawLogo && !rawLogo.includes("logo.clearbit.com") ? rawLogo : null;
+        return {
+          id: job.id,
+          title: job.title,
+          slug: job.slug,
+          postedAt: job.postedAt,
+          remoteType: job.remoteType,
+          isLocked: true,
+          company: {
+            name: job.company?.name || "Company",
+            logoUrl: safeLogo,
+            industry: job.company?.industry || null,
+          },
+          ...(job.aiTags?.stack?.length && {
+            aiTags: { stack: job.aiTags.stack },
+          }),
+        };
+      });
 
       // Cache heavily at the Edge and briefly in browser for anonymous visitors
       if (!authHeader) {

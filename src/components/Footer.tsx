@@ -137,7 +137,7 @@ export default function Footer() {
             {newsletterStatus === "error" && (
               <p className="text-red-400 text-xs mt-2">{newsletterMsg}</p>
             )}
-            <p className="text-xs text-gray-500 mt-2">No spam. Only verified remote frontend developer roles.</p>
+            <p className="text-xs text-gray-500 mt-2">No spam. Remote frontend developer roles, filtered daily.</p>
           </div>
 
           {/* Share buttons */}
@@ -171,7 +171,7 @@ export default function Footer() {
               Frontend<span className="text-[#60a5fa]">Engineers</span>
             </Link>
             <p className="text-gray-500 text-xs leading-relaxed">
-              The only job portal built exclusively for frontend developers. Hand-curated remote React, TypeScript, Vue, Angular &amp; Next.js roles - updated daily.
+              A specialized job portal built for frontend developers. Remote React, TypeScript, Vue, Angular &amp; Next.js roles aggregated and filtered daily.
             </p>
           </div>
 
@@ -195,6 +195,7 @@ export default function Footer() {
               <li><Link href="/remote-frontend-jobs-europe" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Europe</Link></li>
               <li><Link href="/remote-frontend-jobs-usa" prefetch={false} className="text-gray-400 hover:text-white transition-colors">USA</Link></li>
               <li><Link href="/remote-frontend-jobs-india" prefetch={false} className="text-gray-400 hover:text-white transition-colors">India</Link></li>
+              <li><Link href="/remote-frontend-jobs-latam" prefetch={false} className="text-gray-400 hover:text-white transition-colors">LATAM</Link></li>
               <li><Link href="/remote-frontend-jobs-worldwide" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Worldwide</Link></li>
             </ul>
           </div>
@@ -206,6 +207,7 @@ export default function Footer() {
               <li><Link href="/" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Browse {jobCount ? `${jobCount}+` : ''} Jobs</Link></li>
               <li><Link href="/pricing" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Pricing</Link></li>
               <li><Link href="/employers/pricing" prefetch={false} className="text-gray-400 hover:text-white transition-colors font-medium">For Employers</Link></li>
+              <li><Link href="/reports/remote-frontend-hiring-december-2026" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Hiring Report</Link></li>
               <li><Link href="/blog" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Blog</Link></li>
               <li><Link href="/contact" prefetch={false} className="text-gray-400 hover:text-white transition-colors">Contact</Link></li>
               <li><Link href="/about" prefetch={false} className="text-gray-400 hover:text-white transition-colors">About</Link></li>

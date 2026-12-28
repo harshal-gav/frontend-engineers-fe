@@ -37,6 +37,9 @@ jobs:
 
       - name: Enrich New Jobs with Regex
         run: node scripts/enrich-jobs-ai.js
+
+      - name: Clean & Deduplicate Job Dataset
+        run: node scripts/clean-jobs-data.js
       
       - name: Commit and push changes
         run: |
