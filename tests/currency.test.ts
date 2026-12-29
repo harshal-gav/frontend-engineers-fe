@@ -15,7 +15,9 @@ import {
   countryToCurrency,
   getLocalCurrencyEstimate,
   getUsdExchangeRates,
+  isPrivateOrLoopbackIp,
   localeToCountry,
+  lookupCountryByIp,
   resetExchangeRateCacheForTests,
   resolveCountryFromHints,
 } from "../src/lib/currency.server";
@@ -115,7 +117,18 @@ async function runTests() {
     "Parses Accept-Language region subtag pt-BR -> BR"
   );
 
+  assert(
+    localeToCountry("en,en-GB;q=0.9") === "GB",
+    "Scans subsequent locale tags when first language tag lacks a region"
+  );
+
   assert(countryToCurrency("BG") === "EUR", "Bulgaria maps to EUR");
+
+  assert(isPrivateOrLoopbackIp("127.0.0.1"), "Detects IPv4 loopback");
+  assert(isPrivateOrLoopbackIp("::1"), "Detects IPv6 loopback");
+  assert(isPrivateOrLoopbackIp("::ffff:127.0.0.1"), "Detects IPv4-mapped loopback");
+  assert(isPrivateOrLoopbackIp("192.168.1.25"), "Detects private LAN IP");
+  assert(!isPrivateOrLoopbackIp("8.8.8.8"), "Recognizes public IP");
 
   const tzCountries = new Set(Object.values(TIMEZONE_TO_COUNTRY));
   const missingCurrency = [...tzCountries].filter((c) => !(c in COUNTRY_TO_CURRENCY));
@@ -197,6 +210,88 @@ async function runTests() {
       fallbackEstimate.formatted === "₹833" &&
       fallbackEstimate.source === "currency-api",
     `Falls back to secondary currency API cleanly (got ${fallbackEstimate.formatted} from ${fallbackEstimate.source})`
+  );
+
+  // Explicit ?country= override takes precedence over geo header / timezone
+  const countryOverrideEstimate = await getLocalCurrencyEstimate({
+    headerCountry: "IN",
+    timeZone: "Asia/Calcutta",
+    countryOverride: "DE",
+    fetchFn: mockFallbackFetch,
+  });
+  assert(
+    countryOverrideEstimate.country === "DE" &&
+      countryOverrideEstimate.currency === "EUR" &&
+      countryOverrideEstimate.formatted === "€8.37",
+    `countryOverride overrides IN geo header to DE/EUR (got ${countryOverrideEstimate.formatted})`
+  );
+
+  // Explicit ?country=US resolves to USD without hitting FX API
+  let overrideUsdFetchCalled = false;
+  const countryOverrideUsd = await getLocalCurrencyEstimate({
+    headerCountry: "IN",
+    countryOverride: "US",
+    fetchFn: async () => {
+      overrideUsdFetchCalled = true;
+      return makeResponse(500, {});
+    },
+  });
+  assert(
+    !overrideUsdFetchCalled &&
+      countryOverrideUsd.country === "US" &&
+      countryOverrideUsd.currency === "USD",
+    "countryOverride=US resolves directly to USD"
+  );
+
+  // IP lookup (public IP + fallback + self IP on localhost)
+  resetExchangeRateCacheForTests();
+  let ipLookupCalls = 0;
+  const mockIpFetch: typeof fetch = async (input) => {
+    ipLookupCalls++;
+    const url = String(input);
+    if (url === "https://api.country.is/203.0.113.10") {
+      return makeResponse(200, { ip: "203.0.113.10", country: "GB" });
+    }
+    if (url === "https://api.country.is/") {
+      return makeResponse(503, {});
+    }
+    if (url === "https://get.geojs.io/v1/ip/country.json") {
+      return makeResponse(200, { country: "CA" });
+    }
+    throw new Error(`Unexpected IP lookup URL: ${url}`);
+  };
+
+  const ipCountry1 = await lookupCountryByIp({
+    clientIp: "203.0.113.10",
+    fetchFn: mockIpFetch,
+  });
+  const ipCountry2 = await lookupCountryByIp({
+    clientIp: "203.0.113.10",
+    fetchFn: mockIpFetch,
+  });
+  assert(
+    ipCountry1 === "GB" && ipCountry2 === "GB" && ipLookupCalls === 1,
+    "Public IP lookup resolves country and caches result per IP"
+  );
+
+  const skippedPrivateIp = await lookupCountryByIp({
+    clientIp: "127.0.0.1",
+    allowSelfIpLookup: false,
+    fetchFn: mockIpFetch,
+  });
+  assert(
+    skippedPrivateIp === null,
+    "Skips IP lookup for loopback when allowSelfIpLookup is false"
+  );
+
+  const selfIpFallback = await lookupCountryByIp({
+    clientIp: "127.0.0.1",
+    allowSelfIpLookup: true,
+    fetchFn: mockIpFetch,
+  });
+  assert(
+    selfIpFallback === "CA",
+    `Localhost self IP lookup falls back from api.country.is to geojs.io -> CA (got ${selfIpFallback})`
   );
 
   // Base USD estimate skips external rate fetch

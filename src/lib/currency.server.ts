@@ -739,16 +739,22 @@ export function timezoneToCountry(timeZone?: string | null): string | null {
 
 export function localeToCountry(locale?: string | null): string | null {
   if (!locale) return null;
-  const firstTag = locale.split(",")[0]?.split(";")[0]?.trim();
-  if (!firstTag) return null;
+  const tags = locale.split(",");
+  for (const rawTag of tags) {
+    const tag = rawTag.split(";")[0]?.trim();
+    if (!tag) continue;
 
-  try {
-    const parsed = new Intl.Locale(firstTag);
-    return normalizeCountryCode(parsed.region);
-  } catch {
-    const match = firstTag.match(/[-_]([A-Za-z]{2})(?:$|[-_])/);
-    return match ? normalizeCountryCode(match[1]) : null;
+    try {
+      const parsed = new Intl.Locale(tag);
+      const country = normalizeCountryCode(parsed.region);
+      if (country) return country;
+    } catch {
+      const match = tag.match(/[-_]([A-Za-z]{2})(?:$|[-_])/);
+      const country = match ? normalizeCountryCode(match[1]) : null;
+      if (country) return country;
+    }
   }
+  return null;
 }
 
 export function resolveCountryFromHints(hints: {
@@ -900,9 +906,144 @@ export async function getUsdExchangeRates(
   }
 }
 
+const IP_LOOKUP_TIMEOUT_MS = 1500;
+const PUBLIC_IP_CACHE_TTL_MS = 15 * 60 * 1000;
+const SELF_IP_CACHE_TTL_MS = 3000;
+const MAX_IP_CACHE_ENTRIES = 500;
+
+interface CachedIpCountry {
+  country: string | null;
+  fetchedAt: number;
+}
+
+const ipCountryCache = new Map<string, CachedIpCountry>();
+const inFlightIpLookups = new Map<string, Promise<string | null>>();
+
+export function isPrivateOrLoopbackIp(ip?: string | null): boolean {
+  if (!ip) return true;
+  let normalized = ip.trim().toLowerCase();
+  if (!normalized) return true;
+
+  // Strip IPv6 brackets and optional :port on IPv4
+  if (normalized.startsWith("[") && normalized.includes("]")) {
+    normalized = normalized.slice(1, normalized.indexOf("]"));
+  } else if (/^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(normalized)) {
+    normalized = normalized.replace(/:\d+$/, "");
+  }
+
+  // Strip IPv6 zone ID (e.g. fe80::1%en0)
+  const zoneIndex = normalized.indexOf("%");
+  if (zoneIndex !== -1) {
+    normalized = normalized.slice(0, zoneIndex);
+  }
+
+  const v4 = normalized.startsWith("::ffff:") ? normalized.slice(7) : normalized;
+  if (
+    v4 === "127.0.0.1" ||
+    v4 === "::1" ||
+    v4 === "::" ||
+    v4 === "0.0.0.0" ||
+    v4 === "localhost" ||
+    v4.startsWith("127.") ||
+    v4.startsWith("10.") ||
+    v4.startsWith("192.168.") ||
+    v4.startsWith("169.254.") ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(v4) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(v4) ||
+    normalized.startsWith("fc") ||
+    normalized.startsWith("fd") ||
+    normalized.startsWith("fe80:")
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+async function fetchIpCountryJson(
+  url: string,
+  fetchFn: typeof fetch
+): Promise<string | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), IP_LOOKUP_TIMEOUT_MS);
+  try {
+    const res = await fetchFn(url, {
+      signal: controller.signal,
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { country?: unknown };
+    return typeof data?.country === "string"
+      ? normalizeCountryCode(data.country)
+      : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function lookupCountryByIp(options: {
+  clientIp?: string | null;
+  allowSelfIpLookup?: boolean;
+  fetchFn?: typeof fetch;
+}): Promise<string | null> {
+  const fetchFn = options.fetchFn ?? fetch;
+  const rawIp = options.clientIp?.trim() || null;
+  const hasPublicIp = Boolean(rawIp && !isPrivateOrLoopbackIp(rawIp));
+
+  if (!hasPublicIp && !options.allowSelfIpLookup) {
+    return null;
+  }
+
+  const cacheKey = hasPublicIp ? `ip:${rawIp}` : "self";
+  const ttlMs = hasPublicIp ? PUBLIC_IP_CACHE_TTL_MS : SELF_IP_CACHE_TTL_MS;
+  const now = Date.now();
+  const cached = ipCountryCache.get(cacheKey);
+  if (cached && now - cached.fetchedAt < ttlMs) {
+    return cached.country;
+  }
+
+  const inFlight = inFlightIpLookups.get(cacheKey);
+  if (inFlight) {
+    return inFlight;
+  }
+
+  const work = (async (): Promise<string | null> => {
+    const primaryUrl = hasPublicIp
+      ? `https://api.country.is/${encodeURIComponent(rawIp as string)}`
+      : "https://api.country.is/";
+    const fallbackUrl = hasPublicIp
+      ? `https://get.geojs.io/v1/ip/country/${encodeURIComponent(rawIp as string)}.json`
+      : "https://get.geojs.io/v1/ip/country.json";
+
+    const country =
+      (await fetchIpCountryJson(primaryUrl, fetchFn)) ??
+      (await fetchIpCountryJson(fallbackUrl, fetchFn));
+
+    if (ipCountryCache.size >= MAX_IP_CACHE_ENTRIES) {
+      const oldestKey = ipCountryCache.keys().next().value;
+      if (oldestKey) ipCountryCache.delete(oldestKey);
+    }
+    ipCountryCache.set(cacheKey, { country, fetchedAt: Date.now() });
+    return country;
+  })();
+
+  inFlightIpLookups.set(cacheKey, work);
+  try {
+    return await work;
+  } finally {
+    if (inFlightIpLookups.get(cacheKey) === work) {
+      inFlightIpLookups.delete(cacheKey);
+    }
+  }
+}
+
 export function resetExchangeRateCacheForTests(): void {
   cachedRates = null;
   inFlightRatesPromise = null;
+  ipCountryCache.clear();
+  inFlightIpLookups.clear();
 }
 
 export async function getLocalCurrencyEstimate(params: {
@@ -910,6 +1051,7 @@ export async function getLocalCurrencyEstimate(params: {
   timeZone?: string | null;
   locale?: string | null;
   acceptLanguage?: string | null;
+  countryOverride?: string | null;
   currencyOverride?: string | null;
   usdAmount?: number;
   fetchFn?: typeof fetch;
@@ -922,15 +1064,17 @@ export async function getLocalCurrencyEstimate(params: {
 
   const override = params.currencyOverride?.trim().toUpperCase();
   const hasValidOverride = Boolean(override && /^[A-Z]{3}$/.test(override));
+  const overrideCountry = normalizeCountryCode(params.countryOverride);
 
   const country = hasValidOverride
-    ? null
-    : resolveCountryFromHints({
-        headerCountry: params.headerCountry,
-        timeZone: params.timeZone,
-        locale: params.locale,
-        acceptLanguage: params.acceptLanguage,
-      });
+    ? overrideCountry
+    : (overrideCountry ??
+        resolveCountryFromHints({
+          headerCountry: params.headerCountry,
+          timeZone: params.timeZone,
+          locale: params.locale,
+          acceptLanguage: params.acceptLanguage,
+        }));
 
   const targetCurrency = hasValidOverride
     ? (override as string)

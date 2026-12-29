@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Suspense,
   createContext,
   useCallback,
   useContext,
@@ -9,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   convertUsdToLocal,
   PRO_PRICE_USD,
@@ -16,8 +18,8 @@ import {
   type CurrencyEstimate,
 } from "@/lib/currency";
 
-const SESSION_CACHE_KEY = "fe_currency_estimate_v1";
-const SESSION_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+const LEGACY_SESSION_CACHE_KEY = "fe_currency_estimate_v1";
+const REVALIDATE_COOLDOWN_MS = 5000;
 
 interface CurrencyContextValue {
   estimate: CurrencyEstimate | null;
@@ -34,10 +36,16 @@ const CurrencyContext = createContext<CurrencyContextValue>({
 function getClientHints(): {
   timeZone: string;
   locale: string;
+  countryOverride: string | null;
   currencyOverride: string | null;
 } {
   if (typeof window === "undefined") {
-    return { timeZone: "", locale: "", currencyOverride: null };
+    return {
+      timeZone: "",
+      locale: "",
+      countryOverride: null,
+      currencyOverride: null,
+    };
   }
 
   let timeZone = "";
@@ -48,120 +56,168 @@ function getClientHints(): {
   }
 
   const locale =
-    (Array.isArray(navigator.languages) && navigator.languages[0]) ||
-    navigator.language ||
-    "";
+    (Array.isArray(navigator.languages) && navigator.languages.length > 0
+      ? navigator.languages.join(",")
+      : navigator.language) || "";
 
+  let countryOverride: string | null = null;
   let currencyOverride: string | null = null;
   try {
-    const param = new URLSearchParams(window.location.search)
-      .get("currency")
-      ?.trim()
-      .toUpperCase();
-    if (param && /^[A-Z]{3}$/.test(param)) {
-      currencyOverride = param;
+    const search = new URLSearchParams(window.location.search);
+    const rawCountry = search.get("country")?.trim().toUpperCase();
+    if (
+      rawCountry &&
+      /^[A-Z]{2}$/.test(rawCountry) &&
+      rawCountry !== "XX" &&
+      rawCountry !== "T1"
+    ) {
+      countryOverride = rawCountry;
+    }
+
+    const rawCurrency = search.get("currency")?.trim().toUpperCase();
+    if (rawCurrency && /^[A-Z]{3}$/.test(rawCurrency)) {
+      currencyOverride = rawCurrency;
     }
   } catch {
+    countryOverride = null;
     currencyOverride = null;
   }
 
-  return { timeZone, locale, currencyOverride };
+  return { timeZone, locale, countryOverride, currencyOverride };
+}
+
+function isSameEstimate(a: CurrencyEstimate | null, b: CurrencyEstimate): boolean {
+  if (!a) return false;
+  return (
+    a.currency === b.currency &&
+    a.country === b.country &&
+    a.rate === b.rate &&
+    a.usdAmount === b.usdAmount &&
+    a.convertedAmount === b.convertedAmount &&
+    a.formatted === b.formatted
+  );
+}
+
+function CurrencySearchParamsListener({
+  onSearchChange,
+}: {
+  onSearchChange: () => void;
+}) {
+  const searchParams = useSearchParams();
+  const searchString = searchParams.toString();
+
+  useEffect(() => {
+    onSearchChange();
+  }, [searchString, onSearchChange]);
+
+  return null;
 }
 
 export function CurrencyProvider({ children }: { children: React.ReactNode }) {
   const [estimate, setEstimate] = useState<CurrencyEstimate | null>(null);
   const [loading, setLoading] = useState(false);
+  const hasActivatedRef = useRef(false);
   const loadedKeyRef = useRef<string | null>(null);
-  const inFlightPromiseRef = useRef<Promise<void> | null>(null);
+  const lastFetchedAtRef = useRef<number>(0);
+  const requestIdRef = useRef(0);
+  const inFlightRef = useRef<{ key: string; promise: Promise<void> } | null>(null);
 
-  const ensureLoaded = useCallback(() => {
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem(LEGACY_SESSION_CACHE_KEY);
+    } catch {
+      // Ignore sessionStorage errors
+    }
+  }, []);
+
+  const fetchEstimate = useCallback((force = false) => {
     if (typeof window === "undefined") return;
 
-    const { timeZone, locale, currencyOverride } = getClientHints();
-    const cacheKey = `${currencyOverride || "auto"}|${timeZone}|${locale}`;
+    const { timeZone, locale, countryOverride, currencyOverride } = getClientHints();
+    const cacheKey = `${currencyOverride || ""}|${countryOverride || ""}|${timeZone}|${locale}`;
+    const keyChanged = loadedKeyRef.current !== cacheKey;
 
-    if (loadedKeyRef.current === cacheKey) {
+    if (!force && !keyChanged) {
+      const ageMs = Date.now() - lastFetchedAtRef.current;
+      if (ageMs < REVALIDATE_COOLDOWN_MS) {
+        return;
+      }
+    }
+
+    if (inFlightRef.current && inFlightRef.current.key === cacheKey) {
       return;
     }
 
-    if (inFlightPromiseRef.current) {
-      return;
-    }
+    const requestId = ++requestIdRef.current;
+    const isInitialForKey = keyChanged;
 
     const work = (async () => {
       // Yield a microtask so state updates never run synchronously during effect mount
       await Promise.resolve();
 
-      // Skip session cache when an explicit ?currency= override is used
-      if (!currencyOverride) {
-        try {
-          const cachedRaw = sessionStorage.getItem(SESSION_CACHE_KEY);
-          if (cachedRaw) {
-            const parsed = JSON.parse(cachedRaw) as {
-              cacheKey?: string;
-              ts?: number;
-              estimate?: CurrencyEstimate;
-            };
-            if (
-              parsed.cacheKey === cacheKey &&
-              parsed.estimate &&
-              typeof parsed.ts === "number" &&
-              Date.now() - parsed.ts < SESSION_CACHE_TTL_MS
-            ) {
-              loadedKeyRef.current = cacheKey;
-              setEstimate(parsed.estimate);
-              return;
-            }
-          }
-        } catch {
-          // Ignore sessionStorage errors
-        }
+      if (isInitialForKey) {
+        setLoading(true);
       }
-
-      setLoading(true);
       try {
         const params = new URLSearchParams();
         if (timeZone) params.set("tz", timeZone);
         if (locale) params.set("locale", locale);
+        if (countryOverride) params.set("country", countryOverride);
         if (currencyOverride) params.set("currency", currencyOverride);
         params.set("amount", String(PRO_PRICE_USD));
 
-        const res = await fetch(`/api/currency?${params.toString()}`);
+        const res = await fetch(`/api/currency?${params.toString()}`, {
+          cache: "no-store",
+        });
         if (!res.ok) return;
 
         const data = (await res.json()) as CurrencyEstimate;
+        if (requestId !== requestIdRef.current) return;
+
         if (data && typeof data.currency === "string" && typeof data.rate === "number") {
           loadedKeyRef.current = cacheKey;
-          setEstimate(data);
-
-          if (!currencyOverride) {
-            try {
-              sessionStorage.setItem(
-                SESSION_CACHE_KEY,
-                JSON.stringify({
-                  cacheKey,
-                  ts: Date.now(),
-                  estimate: data,
-                })
-              );
-            } catch {
-              // Ignore sessionStorage quota errors
-            }
-          }
+          lastFetchedAtRef.current = Date.now();
+          setEstimate((prev) => (isSameEstimate(prev, data) ? prev : data));
         }
       } catch {
         // Silently degrade to base USD pricing
       } finally {
-        setLoading(false);
+        if (requestId === requestIdRef.current) {
+          setLoading(false);
+        }
       }
     })();
 
-    inFlightPromiseRef.current = work.finally(() => {
-      if (inFlightPromiseRef.current === work) {
-        inFlightPromiseRef.current = null;
+    const tracked = work.finally(() => {
+      if (inFlightRef.current?.promise === tracked) {
+        inFlightRef.current = null;
       }
     });
+    inFlightRef.current = { key: cacheKey, promise: tracked };
   }, []);
+
+  const ensureLoaded = useCallback(() => {
+    hasActivatedRef.current = true;
+    fetchEstimate(false);
+  }, [fetchEstimate]);
+
+  const handleSearchChange = useCallback(() => {
+    if (!hasActivatedRef.current) return;
+    fetchEstimate(false);
+  }, [fetchEstimate]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      if (!hasActivatedRef.current) return;
+      lastFetchedAtRef.current = 0;
+      fetchEstimate(true);
+    };
+
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [fetchEstimate]);
 
   const value = useMemo(
     () => ({ estimate, loading, ensureLoaded }),
@@ -171,6 +227,9 @@ export function CurrencyProvider({ children }: { children: React.ReactNode }) {
   return (
     <CurrencyContext.Provider value={value}>
       {children}
+      <Suspense fallback={null}>
+        <CurrencySearchParamsListener onSearchChange={handleSearchChange} />
+      </Suspense>
     </CurrencyContext.Provider>
   );
 }
